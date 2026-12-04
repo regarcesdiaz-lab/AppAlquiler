@@ -353,6 +353,27 @@ export interface paths {
         patch: operations["updateBankAccount"];
         trace?: never;
     };
+    "/v1/settings/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Notice Settings */
+        get: operations["getNoticeSettings"];
+        /**
+         * Update Notice Settings
+         * @description Notices already prepared stay as they are; the next ones use the new channel.
+         */
+        put: operations["updateNoticeSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/buildings": {
         parameters: {
             query?: never;
@@ -568,6 +589,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/leases/{lease_id}/portal-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Portal Link
+         * @description The working link and its QR; made now if the lease has none.
+         */
+        get: operations["getPortalLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/portal-link/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Portal Link
+         * @description A new link; the previous one stops working right away.
+         */
+        post: operations["regeneratePortalLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/portal-link/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Portal Link
+         * @description Stop the link without replacing it. The next notice that needs one makes a new one.
+         */
+        post: operations["revokePortalLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Receipt
+         * @description A receipt the tenant sent to the owner's own WhatsApp. Reported, never confirmed here.
+         */
+        post: operations["uploadReceipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/opt-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Opt Out
+         * @description The tenant asked the owner to stop the notices. Only the tenant can turn them back on.
+         */
+        post: operations["recordOptOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/template.xlsx": {
         parameters: {
             query?: never;
@@ -636,6 +757,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Notices */
+        get: operations["listNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notices/{message_id}/sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark Sent */
+        post: operations["markNoticeSent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments": {
         parameters: {
             query?: never;
@@ -698,6 +853,94 @@ export interface paths {
         put?: never;
         /** Reject Payment */
         post: operations["rejectPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Portal */
+        get: operations["getPortal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Receipt */
+        post: operations["sendPortalReceipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/other-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Other Date */
+        post: operations["askPortalOtherDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Message */
+        post: operations["sendPortalMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/portal/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Notices
+         * @description Stop the notices (same as BAJA) or turn them back on (same as ALTA).
+         */
+        post: operations["setPortalNotices"];
         delete?: never;
         options?: never;
         head?: never;
@@ -854,6 +1097,23 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_sendPortalReceipt */
+        Body_sendPortalReceipt: {
+            /** File */
+            file: string;
+        };
+        /** Body_uploadReceipt */
+        Body_uploadReceipt: {
+            /** File */
+            file: string;
+            /** Amount */
+            amount: number | string;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+        };
         /** BuildingIn */
         BuildingIn: {
             /** Name */
@@ -922,7 +1182,7 @@ export interface components {
          * ConsentMethod
          * @enum {string}
          */
-        ConsentMethod: "contract_clause" | "whatsapp_reply";
+        ConsentMethod: "contract_clause" | "whatsapp_reply" | "portal";
         /** ConsentOut */
         ConsentOut: {
             method: components["schemas"]["ConsentMethod"];
@@ -1006,6 +1266,8 @@ export interface components {
             /** Collected */
             collected: string;
             counts: components["schemas"]["StateCounts"];
+            /** Notices Today */
+            notices_today: number;
             /** Inbox */
             inbox: components["schemas"]["InboxItemOut"][];
             /** Rows */
@@ -1097,6 +1359,8 @@ export interface components {
             payment_promise_id: string | null;
             /** Issue Id */
             issue_id: string | null;
+            /** Message Id */
+            message_id: string | null;
             type: components["schemas"]["InboxItemType"];
             /** Summary */
             summary: string;
@@ -1117,7 +1381,7 @@ export interface components {
          * InboxItemType
          * @enum {string}
          */
-        InboxItemType: "payment_to_confirm" | "payment_unmatched" | "promise_to_approve" | "promise_broken" | "issue_reported" | "tenant_message" | "consent_revoked" | "overdue_escalation";
+        InboxItemType: "payment_to_confirm" | "payment_unmatched" | "promise_to_approve" | "promise_broken" | "issue_reported" | "tenant_message" | "consent_revoked" | "notice_ready" | "receipt_to_review" | "overdue_escalation";
         /** InboxResolveIn */
         InboxResolveIn: {
             status: components["schemas"]["InboxItemStatus"];
@@ -1332,10 +1596,93 @@ export interface components {
             /** Whatsapp Phone */
             whatsapp_phone?: string | null;
         };
+        /**
+         * MessageKind
+         * @enum {string}
+         */
+        MessageKind: "collection_reminder" | "welcome" | "receipt" | "reply" | "promise_confirmation" | "opt_out_confirmation" | "opt_out_notice";
         /** MessageOut */
         MessageOut: {
             /** Message */
             message: string;
+        };
+        /**
+         * NoticeChannel
+         * @description How notices to tenants go out: from the central number, or by the owner's own hand.
+         * @enum {string}
+         */
+        NoticeChannel: "automatic" | "assisted";
+        /**
+         * NoticeOut
+         * @description ``text`` and ``whatsapp_url`` only come when it can be sent right now.
+         */
+        NoticeOut: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Inbox Item Id
+             * Format: uuid
+             */
+            inbox_item_id: string;
+            /**
+             * Lease Id
+             * Format: uuid
+             */
+            lease_id: string;
+            kind: components["schemas"]["MessageKind"];
+            /** Tenant Name */
+            tenant_name: string;
+            /** Apartment */
+            apartment: string;
+            /**
+             * Prepared At
+             * Format: date-time
+             */
+            prepared_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Reason */
+            reason: string | null;
+            /** Can Send */
+            can_send: boolean;
+            /** Warning */
+            warning: string | null;
+            /** Text */
+            text: string | null;
+            /** Whatsapp Url */
+            whatsapp_url: string | null;
+        };
+        /** NoticeSentOut */
+        NoticeSentOut: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Sent At
+             * Format: date-time
+             */
+            sent_at: string;
+        };
+        /** NoticeSettingsIn */
+        NoticeSettingsIn: {
+            channel: components["schemas"]["NoticeChannel"];
+        };
+        /**
+         * NoticeSettingsOut
+         * @description ``channel`` is how notices go out now. Automatic needs a central number that can send.
+         */
+        NoticeSettingsOut: {
+            channel: components["schemas"]["NoticeChannel"];
+            /** Automatic Available */
+            automatic_available: boolean;
         };
         /** OnboardingOut */
         OnboardingOut: {
@@ -1371,6 +1718,16 @@ export interface components {
         OrganizationUpdate: {
             /** Name */
             name: string;
+        };
+        /** OtherDateIn */
+        OtherDateIn: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Note */
+            note?: string | null;
         };
         /** PasswordChangeIn */
         PasswordChangeIn: {
@@ -1440,7 +1797,7 @@ export interface components {
          * PaymentSource
          * @enum {string}
          */
-        PaymentSource: "whatsapp_receipt" | "manual_cash" | "card_link";
+        PaymentSource: "whatsapp_receipt" | "manual_cash" | "card_link" | "owner_upload";
         /**
          * PaymentStatus
          * @enum {string}
@@ -1456,6 +1813,121 @@ export interface components {
             paid: string;
             /** Outstanding */
             outstanding: string;
+        };
+        /** PortalAccountOut */
+        PortalAccountOut: {
+            /** Bank Name */
+            bank_name: string;
+            /** Account Type */
+            account_type: string;
+            /** Account Number */
+            account_number: string;
+            /** Holder Name */
+            holder_name: string;
+        };
+        /**
+         * PortalAnswer
+         * @description What the assistant answers, in the tenant's tone.
+         */
+        PortalAnswer: {
+            /** Message */
+            message: string;
+        };
+        /** PortalLinkOut */
+        PortalLinkOut: {
+            /** Url */
+            url: string;
+            /** Qr Png */
+            qr_png: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Opened At */
+            last_opened_at: string | null;
+        };
+        /** PortalMessageIn */
+        PortalMessageIn: {
+            /** Text */
+            text: string;
+        };
+        /** PortalNoticesIn */
+        PortalNoticesIn: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "on" | "off";
+        };
+        /** PortalNoticesOut */
+        PortalNoticesOut: {
+            /** Message */
+            message: string;
+            /**
+             * Notices
+             * @enum {string}
+             */
+            notices: "on" | "off" | "none";
+        };
+        /** PortalOut */
+        PortalOut: {
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "tu" | "usted";
+            /** First Name */
+            first_name: string;
+            /** Owner Name */
+            owner_name: string;
+            /** Assistant Name */
+            assistant_name: string;
+            /** Apartment */
+            apartment: string;
+            state: components["schemas"]["TenantState"];
+            /** Amount Due */
+            amount_due: string;
+            /** Days Late */
+            days_late: number;
+            /** Next Amount */
+            next_amount: string;
+            /**
+             * Next Due On
+             * Format: date
+             */
+            next_due_on: string;
+            /** Promise Date */
+            promise_date: string | null;
+            /** Accounts */
+            accounts: components["schemas"]["PortalAccountOut"][];
+            /** Payments */
+            payments: components["schemas"]["PortalPaymentOut"][];
+            /**
+             * Notices
+             * @enum {string}
+             */
+            notices: "on" | "off" | "none";
+            /**
+             * Today
+             * Format: date
+             */
+            today: string;
+            /**
+             * Max Other Date
+             * Format: date
+             */
+            max_other_date: string;
+        };
+        /** PortalPaymentOut */
+        PortalPaymentOut: {
+            /** Amount */
+            amount: string;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
         };
         /**
          * PromiseCreator
@@ -1533,7 +2005,10 @@ export interface components {
         ReminderBlockedResponse: {
             detail: components["schemas"]["ReminderBlockedDetail"];
         };
-        /** ReminderOut */
+        /**
+         * ReminderOut
+         * @description ``notice``: in assisted mode nothing was sent yet; the owner sends this one.
+         */
         ReminderOut: {
             /**
              * Message Id
@@ -1544,6 +2019,7 @@ export interface components {
             status: string;
             /** Body */
             body: string;
+            notice?: components["schemas"]["NoticeOut"] | null;
         };
         /** ReminderStepModel */
         ReminderStepModel: {
@@ -1793,6 +2269,22 @@ export interface components {
             code?: string | null;
             /** Address */
             address?: string | null;
+        };
+        /** UploadedReceiptOut */
+        UploadedReceiptOut: {
+            /**
+             * Payment Id
+             * Format: uuid
+             */
+            payment_id: string;
+            status: components["schemas"]["PaymentStatus"];
+            /** Amount */
+            amount: string;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
         };
         /** UserOut */
         UserOut: {
@@ -3011,6 +3503,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BankAccountOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getNoticeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeSettingsOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateNoticeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeSettingsOut"];
                 };
             };
             /** @description Not signed in */
@@ -4307,6 +4897,278 @@ export interface operations {
             };
         };
     };
+    getPortalLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalLinkOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regeneratePortalLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalLinkOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokePortalLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    uploadReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_uploadReceipt"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedReceiptOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    recordOptOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     downloadImportTemplate: {
         parameters: {
             query?: never;
@@ -4480,6 +5342,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InboxItemOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeOut"][];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    markNoticeSent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeSentOut"];
                 };
             };
             /** @description Not signed in */
@@ -4746,6 +5704,276 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPortal: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-portal-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalOut"];
+                };
+            };
+            /** @description The link doesn't work (any reason) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too many attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sendPortalReceipt: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-portal-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_sendPortalReceipt"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalAnswer"];
+                };
+            };
+            /** @description The link doesn't work (any reason) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    askPortalOtherDate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-portal-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OtherDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalAnswer"];
+                };
+            };
+            /** @description The link doesn't work (any reason) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sendPortalMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-portal-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalAnswer"];
+                };
+            };
+            /** @description The link doesn't work (any reason) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setPortalNotices: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-portal-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalNoticesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalNoticesOut"];
+                };
+            };
+            /** @description The link doesn't work (any reason) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too many attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

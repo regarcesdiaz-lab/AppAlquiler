@@ -15,6 +15,7 @@ from app.models import (
     ConsentRecord,
     InboxItem,
     Lease,
+    Message,
     Organization,
     Payment,
     Tenant,
@@ -61,6 +62,7 @@ class Portfolio:
     payment: Payment
     inbox_item: InboxItem
     bank_account: BankAccount
+    notice: Message | None = None  # only when a test prepares an assisted notice
 
 
 def make_portfolio(db: Session, org: Organization, *, phone: str = "+18095550101") -> Portfolio:

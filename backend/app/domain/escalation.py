@@ -7,8 +7,11 @@ escalated when:
   active promise (``OVERDUE``);
 * a promise date passes without the payment (``PROMISE_BROKEN``);
 * the tenant asks for an extension outside the limits (``EXTENSION_OUT_OF_LIMIT``);
-* the tenant replies BAJA (``CONSENT_REVOKED``): the platform stops writing to them at once,
-  so the owner has to reach the tenant directly.
+* the tenant replies BAJA, or turns the notices off in the portal (``CONSENT_REVOKED``): the
+  platform stops writing to them at once, so the owner has to reach the tenant directly.
+
+What the tenant sends (a message, a receipt, another date to pay) also becomes a pending item,
+with the same text whether it came by WhatsApp or through the portal.
 """
 
 import datetime as dt
@@ -27,6 +30,8 @@ class EscalationReason(StrEnum):
     CONSENT_REVOKED = "consent_revoked"
     # The tenant wrote, or sent a file, and no assistant can answer it yet.
     TENANT_MESSAGE = "tenant_message"
+    RECEIPT_TO_REVIEW = "receipt_to_review"
+    OTHER_DATE = "other_date"
 
 
 # Values of app.models.enums.InboxItemType (kept as text so the domain doesn't import models).
@@ -36,15 +41,20 @@ INBOX_TYPE = {
     EscalationReason.EXTENSION_OUT_OF_LIMIT: "promise_to_approve",
     EscalationReason.CONSENT_REVOKED: "consent_revoked",
     EscalationReason.TENANT_MESSAGE: "tenant_message",
+    EscalationReason.RECEIPT_TO_REVIEW: "receipt_to_review",
+    EscalationReason.OTHER_DATE: "promise_to_approve",
 }
 
 # 1 = most urgent (inbox_items.priority).
+URGENT = 1
 PRIORITY = {
     EscalationReason.OVERDUE: 1,
     EscalationReason.PROMISE_BROKEN: 1,
     EscalationReason.EXTENSION_OUT_OF_LIMIT: 2,
     EscalationReason.CONSENT_REVOKED: 2,
     EscalationReason.TENANT_MESSAGE: 3,
+    EscalationReason.RECEIPT_TO_REVIEW: 2,
+    EscalationReason.OTHER_DATE: 2,
 }
 
 SNIPPET_MAX = 280
@@ -122,19 +132,54 @@ def extension_task(
     return _task(EscalationReason.EXTENSION_OUT_OF_LIMIT, " ".join(parts))
 
 
-def tenant_message_task(tenant_name: str, text: str) -> OwnerTask:
+def _snippet(text: str) -> str:
     snippet = " ".join(text.split())
     if len(snippet) > SNIPPET_MAX:
         snippet = snippet[: SNIPPET_MAX - 1].rstrip() + "…"
+    return snippet
+
+
+def _by(from_portal: bool) -> str:
+    return "desde su enlace" if from_portal else "por WhatsApp"
+
+
+def tenant_message_task(tenant_name: str, text: str, *, from_portal: bool = False) -> OwnerTask:
     return _task(
-        EscalationReason.TENANT_MESSAGE, f"{tenant_name} te escribió por WhatsApp: “{snippet}”"
+        EscalationReason.TENANT_MESSAGE,
+        f"{tenant_name} te escribió {_by(from_portal)}: “{_snippet(text)}”",
     )
 
 
-def tenant_receipt_task(tenant_name: str) -> OwnerTask:
+def receipt_task(
+    tenant_name: str, *, from_portal: bool = False, several: bool = False
+) -> OwnerTask:
+    sent = (
+        "envió más de un comprobante. Revísalos en su ficha."
+        if several
+        else f"envió un comprobante {_by(from_portal)}. Revísalo en su ficha."
+    )
+    return _task(EscalationReason.RECEIPT_TO_REVIEW, f"{tenant_name} {sent}")
+
+
+def receipt_unreviewed_task(tenant_name: str, business_days: int) -> OwnerTask:
+    """The same pending item, now urgent: the receipt no longer holds the reminders back."""
+    return OwnerTask(
+        EscalationReason.RECEIPT_TO_REVIEW,
+        INBOX_TYPE[EscalationReason.RECEIPT_TO_REVIEW],
+        URGENT,
+        f"El comprobante de {tenant_name} lleva {business_days} días hábiles sin revisar. "
+        "Los recordatorios se reanudaron. Revísalo en su ficha.",
+    )
+
+
+def other_date_task(
+    tenant_name: str, date: dt.date, note: str | None, *, from_portal: bool = False
+) -> OwnerTask:
+    said = f" Dice: “{_snippet(note)}”." if note else ""
     return _task(
-        EscalationReason.TENANT_MESSAGE,
-        f"{tenant_name} envió un comprobante por WhatsApp. Revísalo en su ficha.",
+        EscalationReason.OTHER_DATE,
+        f"{tenant_name} pide {_by(from_portal)} pagar el {format_day_month(date)}.{said} "
+        "¿Aceptas esa fecha?",
     )
 
 
@@ -147,9 +192,15 @@ def tenant_unplayable_task(tenant_name: str, media_type: str) -> OwnerTask:
     )
 
 
-def consent_revoked_task(tenant_name: str) -> OwnerTask:
+def consent_revoked_task(tenant_name: str, *, by: str = "whatsapp") -> OwnerTask:
+    """``by``: where it was asked: "whatsapp" (BAJA), "portal" or "owner" (told the owner)."""
+    how = {
+        "whatsapp": f"{tenant_name} respondió BAJA",
+        "portal": f"{tenant_name} dejó de recibir avisos desde su enlace",
+        "owner": f"Anotaste que {tenant_name} no quiere recibir avisos",
+    }[by]
     return _task(
         EscalationReason.CONSENT_REVOKED,
-        f"{tenant_name} respondió BAJA y ya no recibirá mensajes de la plataforma. "
+        f"{how} y ya no recibirá mensajes de la plataforma. "
         f"Comunícate directamente con {_first_name(tenant_name)}.",
     )

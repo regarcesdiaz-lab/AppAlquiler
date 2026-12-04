@@ -17,7 +17,14 @@ from app.domain.rule_templates import (
     DEFAULT_MAX_REMINDERS_PER_WEEK,
     PLATFORM_LATE_FEE_CAP_PERCENT,
 )
-from app.models.base import OrgScopedMixin, TimestampMixin, org_table_args, scoped_fk, str_enum
+from app.models.base import (
+    CreatedAtMixin,
+    OrgScopedMixin,
+    TimestampMixin,
+    org_table_args,
+    scoped_fk,
+    str_enum,
+)
 from app.models.enums import ConsentMethod, LateFeeFrequency, LateFeeType, RuleTemplate
 
 
@@ -160,3 +167,29 @@ class ConsentRecord(OrgScopedMixin, TimestampMixin, Base):
     evidence: Mapped[str] = mapped_column(Text)
     granted_at: Mapped[dt.datetime]
     revoked_at: Mapped[dt.datetime | None]
+
+
+class PortalLink(OrgScopedMixin, CreatedAtMixin, Base):
+    """The tenant's personal page of one lease. The link itself is never stored.
+
+    The token is derived from this row's id and nonce with PORTAL_LINK_KEY (app.services.portal),
+    so the owner can always show the link again, but a copy of the database opens nothing.
+    """
+
+    __tablename__ = "portal_links"
+    __table_args__ = org_table_args(
+        scoped_fk("lease_id", "leases"),
+        # One working link per lease; making a new one kills the old one.
+        Index(
+            "uq_portal_links_active",
+            "lease_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    lease_id: Mapped[uuid.UUID]
+    nonce: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True)
+    revoked_at: Mapped[dt.datetime | None]
+    last_opened_at: Mapped[dt.datetime | None]

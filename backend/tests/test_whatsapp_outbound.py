@@ -59,7 +59,7 @@ def test_new_lease_gets_the_welcome_template_with_the_assistant_name(
     # A new tenant never wrote to us: the 24-hour window is closed, so the approved template.
     assert message.content_type == MessageContentType.TEMPLATE
     assert message.template == "bienvenida_tu"
-    assert message.body.startswith("Hola, José. Soy Lucía, el asistente de ")
+    assert message.body.startswith("Hola, José. Soy Lucía, asistente de ")
     assert "para el alquiler de Apto 3B." in message.body
     (sent,) = outbound(whatsapp, NEW_TENANT_PHONE)
     assert sent["content"]["name"] == "bienvenida_tu"
@@ -203,8 +203,16 @@ def test_failed_status_keeps_the_error(db_session: Session, freeze_time) -> None
     assert apply_status(
         db_session, status(message, "failed", error_code=131026, error_title="Undeliverable")
     )
-    assert message.status == MessageStatus.FAILED
+    # The owner can still send it by hand (test_assisted_mode.py); the error is kept.
+    assert message.status == MessageStatus.READY
     assert message.error == "131026: Undeliverable"
+    failed = db_session.scalar(
+        select(TimelineEvent).where(
+            TimelineEvent.lease_id == message.lease_id,
+            TimelineEvent.event_type == "message.failed",
+        )
+    )
+    assert failed is not None and failed.payload["error"] == "131026: Undeliverable"
     assert not apply_status(db_session, status(message, "read"))
 
 

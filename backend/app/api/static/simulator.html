@@ -67,6 +67,14 @@
   .choices button small { display: block; font-weight: 400; color: var(--muted); }
   .choices button:hover { background: var(--brand-soft); }
   .composer { border-top: 1px solid var(--border); background: var(--surface); padding: 12px 16px; display: grid; gap: 8px; }
+  .choices a { min-height: 44px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--brand); color: var(--brand); border-radius: var(--radius-control); font-weight: 600; text-decoration: none; padding: 6px 10px; }
+  .lease { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .lease select { min-height: 44px; padding: 8px; border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+  .notice { border: 1px solid var(--border); border-left: 3px solid var(--brand); border-radius: var(--radius-control); padding: 10px 12px; margin-top: 8px; max-width: 640px; }
+  .notice .body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+  .notice .why { color: var(--pending); font-size: 13px; margin: 0 0 4px; }
+  a.action { display: inline-flex; align-items: center; text-decoration: none; }
+  .qr { display: block; width: 180px; height: 180px; margin-top: 8px; border-radius: var(--radius-control); }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .panel { padding: 0 16px 12px; background: var(--surface); }
   .panel ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
@@ -100,6 +108,7 @@
       <h2 id="chat-title">Elige un número</h2>
       <p id="chat-window">Escribe como inquilino o como propietario desde la lista de la izquierda.</p>
       <div id="chat-leases"></div>
+      <div id="chat-qr"></div>
     </div>
     <div class="feed" id="feed" aria-live="polite">
       <p class="empty">Los mensajes que envía la plataforma aparecen a la izquierda; los que escribes tú, a la derecha. Puedes tocar los botones y las opciones de las listas.</p>
@@ -136,10 +145,11 @@
 <script>
 (() => {
   const api = (path) => `/dev/whatsapp/api${path}`;
-  const STATUS = { queued: "En cola", sent: "Enviado", delivered: "Entregado", read: "Leído", failed: "Falló", received: "" };
+  const STATUS = { queued: "En cola", sent: "Enviado", delivered: "Entregado", read: "Leído", failed: "Falló", ready: "Pasó a modo asistido", expired: "Venció", received: "" };
   const ZONE = "America/Santo_Domingo";
   let current = null;
   let lastRender = "";
+  let lastLeases = "";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, children = []) => {
@@ -202,6 +212,8 @@
   function open(phone, name) {
     current = phone;
     lastRender = "";
+    lastLeases = "";
+    $("chat-qr").replaceChildren();
     $("chat-title").textContent = name ? `${name} · ${phone}` : phone;
     showError("");
     loadContacts();
@@ -233,9 +245,12 @@
     ];
     if (c.footer) children.push(el("div", { class: "footer", text: c.footer }));
     const buttons = c.buttons || [];
-    if (buttons.length) {
-      children.push(el("div", { class: "choices" }, buttons.map((b) =>
-        el("button", { type: "button", text: b.title, onclick: () => tap(entry, b.id, b.title, c.type) }))));
+    if (buttons.length || c.link_button) {
+      children.push(el("div", { class: "choices" }, [
+        ...buttons.map((b) =>
+          el("button", { type: "button", text: b.title, onclick: () => tap(entry, b.id, b.title, c.type) })),
+        c.link_button ? el("a", { text: c.link_button.title, href: c.link_button.base_url + c.link_button.suffix, target: "_blank", rel: "noreferrer" }) : null,
+      ]));
     }
     if (c.type === "list") {
       const rows = el("div", { class: "choices", hidden: "" }, (c.rows || []).map((r) =>
@@ -264,6 +279,50 @@
     ]);
   }
 
+  async function act(work) {
+    showError("");
+    try { await work(); lastLeases = ""; await refresh(); }
+    catch (e) { showError(e.message); }
+  }
+
+  function renderNotice(n) {
+    const names = { collection_reminder: "Recordatorio", welcome: "Bienvenida", receipt: "Recibo" };
+    return el("div", { class: "notice" }, [
+      el("div", { class: "meta" }, [el("strong", { text: `Aviso listo para enviar · ${names[n.kind] || n.kind}` })]),
+      n.reason || n.warning ? el("p", { class: "why", text: n.warning || n.reason }) : null,
+      n.text ? el("div", { class: "body", text: n.text }) : null,
+      n.can_send ? el("div", { class: "row", style: "margin-top:8px" }, [
+        el("a", { class: "action", text: "Enviar por WhatsApp", href: n.whatsapp_url, target: "_blank", rel: "noreferrer" }),
+        el("button", { class: "action", type: "button", text: "Copiar texto", onclick: () => navigator.clipboard.writeText(n.text) }),
+        el("button", { class: "action", type: "button", text: "Marcar como enviado", onclick: () => act(() => call(`/notices/${n.message_id}/sent`, { method: "POST" })) }),
+      ]) : null,
+    ]);
+  }
+
+  function renderLease(l) {
+    const channel = el("select", {
+      "aria-label": `Cómo salen los avisos de ${l.org}`,
+      onchange: (event) => act(() => call(`/organizations/${l.org_id}/channel`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel: event.target.value }),
+      })),
+    }, [el("option", { value: "automatic", text: "Avisos: automático" }), el("option", { value: "assisted", text: "Avisos: asistido" })]);
+    channel.value = l.channel;
+    return el("div", {}, [
+      el("div", { class: "lease" }, [
+        el("span", { class: `tag ${l.consent === "vigente" ? "ok" : "off"}`, text: `${l.unit} · ${l.org} · consentimiento ${l.consent}` }),
+        channel,
+        el("button", { class: "action", type: "button", text: "Recordar ahora", onclick: () => act(() => call(`/leases/${l.lease_id}/reminder`, { method: "POST" })) }),
+        el("button", { class: "action", type: "button", text: "Portal y QR", onclick: () => act(async () => {
+          const link = await call(`/leases/${l.lease_id}/portal`);
+          $("chat-qr").replaceChildren(
+            el("img", { class: "qr", src: link.qr_png, alt: "Código QR del portal del inquilino" }),
+            el("a", { class: "action", href: link.url, target: "_blank", rel: "noreferrer", text: "Abrir el portal del inquilino" }));
+        }) }),
+      ]),
+      ...l.notices.map(renderNotice),
+    ]);
+  }
+
   async function refresh() {
     if (!current) return;
     try {
@@ -272,10 +331,11 @@
       $("chat-window").textContent = data.window_open_until
         ? `Ventana de 24 h abierta hasta ${new Date(data.window_open_until).toLocaleString("es-DO", { timeZone: ZONE, weekday: "short", hour: "numeric", minute: "2-digit" })}: se envían mensajes de sesión.`
         : "Ventana de 24 h cerrada: solo se pueden enviar plantillas aprobadas.";
-      $("chat-leases").replaceChildren(...data.leases.map((l) => el("span", {
-        class: `tag ${l.consent === "vigente" ? "ok" : "off"}`,
-        text: `${l.unit} · ${l.org} · consentimiento ${l.consent}`,
-      })));
+      const leases = JSON.stringify(data.leases);
+      if (leases !== lastLeases) {
+        lastLeases = leases;
+        $("chat-leases").replaceChildren(...data.leases.map(renderLease));
+      }
       $("scheduled-panel").hidden = !data.scheduled.length;
       $("scheduled").replaceChildren(...data.scheduled.map((s) =>
         el("li", { text: `${formatTime(s.scheduled_for)}: ${s.body.slice(0, 90)}${s.body.length > 90 ? "…" : ""}` })));

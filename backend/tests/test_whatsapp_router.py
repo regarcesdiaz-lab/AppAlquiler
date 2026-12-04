@@ -286,8 +286,13 @@ def test_receipt_is_stored_confirmed_and_sent_to_the_owner(
     assert received.media_key.startswith(f"org/{portfolio.lease.organization_id}/messages/")
     assert storage.read(received.media_key) == content
     assert last_text(whatsapp, PHONE).startswith("Gracias, María. Recibimos tu comprobante")
-    (item,) = open_items(db_session, portfolio.lease.id, InboxItemType.TENANT_MESSAGE)
-    assert "comprobante" in item.summary
+    (item,) = open_items(db_session, portfolio.lease.id, InboxItemType.RECEIPT_TO_REVIEW)
+    assert "envió un comprobante por WhatsApp" in item.summary
+    assert item.message_id == received.id
+    # A later "gracias" is another item: it doesn't hide the receipt.
+    inbound(db_session, PHONE, "Gracias")
+    assert len(open_items(db_session, portfolio.lease.id, InboxItemType.RECEIPT_TO_REVIEW)) == 1
+    assert len(open_items(db_session, portfolio.lease.id, InboxItemType.TENANT_MESSAGE)) == 1
 
 
 @pytest.mark.parametrize(
@@ -318,7 +323,7 @@ def test_file_whose_content_is_not_what_it_claims_is_rejected(
     assert last_text(whatsapp, PHONE) == (
         "No pude abrir ese archivo. Envíame la foto (JPG o PNG) o el PDF del comprobante."
     )
-    assert open_items(db_session, portfolio.lease.id, InboxItemType.TENANT_MESSAGE) == []
+    assert open_items(db_session, portfolio.lease.id, InboxItemType.RECEIPT_TO_REVIEW) == []
 
 
 # -- two organizations -------------------------------------------------------------------------

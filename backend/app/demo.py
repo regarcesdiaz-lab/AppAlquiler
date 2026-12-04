@@ -62,6 +62,7 @@ from app.models.enums import (
     MessageDirection,
     MessageKind,
     MessageStatus,
+    NoticeChannel,
     PaymentSource,
     PaymentStatus,
     PromiseCreator,
@@ -406,7 +407,11 @@ class _Builder:
         today = self.today
         account_start = due_date(add_months(period_of(today), -HISTORY_MONTHS - 1), 1)
 
-        self.org = self.add(Organization(name="Inversiones Rodríguez"))
+        # Automatic, so the simulator shows the conversations. New organizations start assisted;
+        # /dev/whatsapp switches this one.
+        self.org = self.add(
+            Organization(name="Inversiones Rodríguez", notice_channel=NoticeChannel.AUTOMATIC)
+        )
         self.owner = self.add(
             User(
                 organization_id=self.org.id,

@@ -24,6 +24,8 @@ export const touch = {
 export const layout = {
   readingMaxWidth: 720,
   tabletBreakpoint: 600,
+  desktopBreakpoint: 960,
+  wideMaxWidth: 960,
 } as const;
 
 export const borderWidth = {

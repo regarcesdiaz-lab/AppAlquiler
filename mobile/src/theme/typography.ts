@@ -12,6 +12,7 @@ export const fontFamily = {
 
 export const typography = {
   screenTitle: { fontFamily: fontFamily.semibold, fontSize: 28, lineHeight: 34 },
+  amount: { fontFamily: fontFamily.semibold, fontSize: 28, lineHeight: 34 },
   sectionTitle: { fontFamily: fontFamily.semibold, fontSize: 20, lineHeight: 26 },
   body: { fontFamily: fontFamily.regular, fontSize: 17, lineHeight: 24 },
   bodyStrong: { fontFamily: fontFamily.semibold, fontSize: 17, lineHeight: 24 },

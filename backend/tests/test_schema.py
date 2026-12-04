@@ -47,7 +47,7 @@ def test_migration_matches_models(test_engine: Engine) -> None:
 def test_v1_tables_exist(test_engine: Engine) -> None:
     tables = set(inspect(test_engine).get_table_names())
     assert set(Base.metadata.tables) <= tables
-    assert len(Base.metadata.tables) == 26
+    assert len(Base.metadata.tables) == 27
 
 
 @pytest.mark.parametrize("table", business_tables(), ids=lambda t: t.name)

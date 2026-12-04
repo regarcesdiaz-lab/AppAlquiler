@@ -39,6 +39,12 @@ def format_long_date(day: dt.date) -> str:
     return f"{WEEKDAYS[day.weekday()]} {format_day_month(day)}"
 
 
+def format_time(value: dt.time) -> str:
+    """'8:00 a. m.'."""
+    half = "a. m." if value.hour < 12 else "p. m."
+    return f"{value.hour % 12 or 12}:{value.minute:02d} {half}"
+
+
 def format_days(days: int) -> str:
     return "1 día" if days == 1 else f"{days} días"
 

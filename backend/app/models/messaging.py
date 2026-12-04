@@ -43,7 +43,7 @@ class AssistantProfile(OrgScopedMixin, TimestampMixin, Base):
 
 
 class Message(OrgScopedMixin, TimestampMixin, Base):
-    """A WhatsApp, email or push message, inbound or outbound, with its delivery status."""
+    """A message through any channel, inbound or outbound, with its delivery status."""
 
     __tablename__ = "messages"
     __table_args__ = org_table_args(
@@ -75,6 +75,18 @@ class Message(OrgScopedMixin, TimestampMixin, Base):
             "ix_messages_queued_scheduled",
             "scheduled_for",
             postgresql_where=text("status = 'queued'"),
+        ),
+        # Assisted notices waiting for the owner ("Avisos de hoy").
+        Index(
+            "ix_messages_ready_expires",
+            "organization_id",
+            "expires_at",
+            postgresql_where=text("status = 'ready'"),
+        ),
+        CheckConstraint(
+            "status NOT IN ('ready', 'expired')"
+            " OR (channel = 'assisted' AND expires_at IS NOT NULL)",
+            name="ready_only_when_assisted",
         ),
     )
 
@@ -115,6 +127,8 @@ class Message(OrgScopedMixin, TimestampMixin, Base):
     error: Mapped[str | None] = mapped_column(String(500))
     # Outside the contact window a business-initiated message waits until this moment.
     scheduled_for: Mapped[dt.datetime | None]
+    # Assisted notices only: after this moment the owner can't send it any more.
+    expires_at: Mapped[dt.datetime | None]
     sent_at: Mapped[dt.datetime | None]
     status_updated_at: Mapped[dt.datetime | None]
 

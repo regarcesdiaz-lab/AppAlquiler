@@ -1,11 +1,13 @@
 """Contracts: create (consent + late fee question + deposit warning), detail screen (ficha),
-timeline, and the owner's actions on one lease (cash payment, reminder now)."""
+timeline, and the owner's actions on one lease (cash payment, reminder now, the tenant's portal
+link, a receipt the tenant sent to the owner, and stopping the notices)."""
 
 import datetime as dt
 import uuid
 from decimal import Decimal
+from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Form, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
@@ -15,19 +17,23 @@ from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict
 from app.api.v1.properties import phone_warnings
 from app.core.timezone import local_today, utc_now
 from app.domain.deposit import deposit_warning
+from app.domain.media import MAX_RECEIPT_BYTES, RejectReason
 from app.models import (
     Building,
     ConsentRecord,
     InboxItem,
     Lease,
+    Message,
     Organization,
+    PortalLink,
     RuleSet,
     Tenant,
     TimelineEvent,
     Unit,
 )
-from app.models.enums import ConsentMethod, InboxItemStatus
+from app.models.enums import ActorType, ConsentMethod, InboxItemStatus
 from app.schemas.common import ApiWarning, PositiveMoney
+from app.schemas.notices import NoticeOut, PortalLinkOut, UploadedReceiptOut
 from app.schemas.properties import (
     DEFAULT_CONSENT_EVIDENCE,
     BalanceOut,
@@ -51,10 +57,12 @@ from app.schemas.properties import (
     TimelinePage,
     UnitOut,
 )
+from app.services import owner_receipts, portal, tenant_actions
 from app.services import payments as payment_service
 from app.services import reminders as reminder_service
 from app.services.lease_state import load_lease_state, on_time_percent
-from app.services.messaging import send_welcome
+from app.services.messaging import recipient_for_lease, send_welcome, stop_lease_notices
+from app.services.notices import find_notice, visible_items
 from app.services.timeline import record_event
 
 router = APIRouter(prefix="/leases", tags=["leases"], responses=COMMON_RESPONSES)
@@ -240,7 +248,12 @@ def get_lease(lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> LeaseDet
     months = state.punctuality()
     pending = db.scalar(
         select(InboxItem)
-        .where(InboxItem.lease_id == lease.id, InboxItem.status == InboxItemStatus.OPEN)
+        .outerjoin(Message, Message.id == InboxItem.message_id)
+        .where(
+            InboxItem.lease_id == lease.id,
+            InboxItem.status == InboxItemStatus.OPEN,
+            visible_items(utc_now()),
+        )
         .order_by(InboxItem.priority, InboxItem.created_at)
         .limit(1)
     )
@@ -346,6 +359,8 @@ def end_lease(lease_id: uuid.UUID, data: LeaseEnd, auth: CurrentAuth, db: DbSess
     lease.is_active = False
     lease.end_date = data.end_date
     db.flush()
+    stop_lease_notices(db, lease, "lease_ended")
+    portal.revoke(db, lease, "lease_ended", ActorType.OWNER, auth.user.id)
     record_event(
         db, auth.org_id, "lease.ended", lease=lease, user_id=auth.user.id, end_date=data.end_date
     )
@@ -393,9 +408,12 @@ def record_cash_payment(
 
 
 class ReminderOut(BaseModel):
+    """``notice``: in assisted mode nothing was sent yet; the owner sends this one."""
+
     message_id: uuid.UUID
     status: str
     body: str
+    notice: NoticeOut | None = None
 
 
 class ReminderBlockedDetail(BaseModel):
@@ -416,7 +434,9 @@ class ReminderBlockedResponse(BaseModel):
     operation_id="sendReminderNow",
     responses={409: {"model": ReminderBlockedResponse}},
 )
-def send_reminder(lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> ReminderOut:
+def send_reminder(
+    lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession, response: Response
+) -> ReminderOut:
     lease = get_owned(db, Lease, lease_id, auth.org_id, for_update=True)
     if not lease.is_active:
         raise conflict("lease_inactive", "Este contrato ya terminó.")
@@ -436,5 +456,151 @@ def send_reminder(lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> Remi
             if blocked.next_contact_time
             else None,
         ) from None
+    view = find_notice(db, message)
     db.commit()
-    return ReminderOut(message_id=message.id, status=message.status.value, body=message.body)
+    response.headers["Cache-Control"] = "no-store"  # an assisted text carries the tenant's link
+    return ReminderOut(
+        message_id=message.id,
+        status=message.status.value,
+        body=message.body,
+        notice=NoticeOut.of(view) if view else None,
+    )
+
+
+# -- the tenant's portal link ------------------------------------------------------------------
+
+
+def _active_lease(db: DbSession, lease_id: uuid.UUID, org_id: uuid.UUID) -> Lease:
+    lease = get_owned(db, Lease, lease_id, org_id, for_update=True)
+    if not lease.is_active:
+        raise conflict("lease_inactive", "Este contrato ya terminó.")
+    return lease
+
+
+def _portal_link_out(link: PortalLink, response: Response) -> PortalLinkOut:
+    response.headers["Cache-Control"] = "no-store"
+    url = portal.url_for(link)
+    return PortalLinkOut(
+        url=url,
+        qr_png=portal.qr_png_data_uri(url),
+        created_at=link.created_at,
+        last_opened_at=link.last_opened_at,
+    )
+
+
+@router.get(
+    "/{lease_id}/portal-link",
+    response_model=PortalLinkOut,
+    operation_id="getPortalLink",
+    responses=CONFLICT,
+)
+def get_portal_link(
+    lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession, response: Response
+) -> PortalLinkOut:
+    """The working link and its QR; made now if the lease has none."""
+    lease = _active_lease(db, lease_id, auth.org_id)
+    link = portal.ensure_link(db, lease, ActorType.OWNER, auth.user.id)
+    db.commit()
+    return _portal_link_out(link, response)
+
+
+@router.post(
+    "/{lease_id}/portal-link/regenerate",
+    response_model=PortalLinkOut,
+    operation_id="regeneratePortalLink",
+    responses=CONFLICT,
+)
+def regenerate_portal_link(
+    lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession, response: Response
+) -> PortalLinkOut:
+    """A new link; the previous one stops working right away."""
+    lease = _active_lease(db, lease_id, auth.org_id)
+    link = portal.regenerate(db, lease, "regenerated_by_owner", ActorType.OWNER, auth.user.id)
+    db.commit()
+    return _portal_link_out(link, response)
+
+
+@router.post(
+    "/{lease_id}/portal-link/revoke",
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="revokePortalLink",
+)
+def revoke_portal_link(lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> Response:
+    """Stop the link without replacing it. The next notice that needs one makes a new one."""
+    lease = get_owned(db, Lease, lease_id, auth.org_id, for_update=True)
+    portal.revoke(db, lease, "revoked_by_owner", ActorType.OWNER, auth.user.id)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# -- the tenant answered the owner directly ----------------------------------------------------
+
+
+@router.post(
+    "/{lease_id}/receipts",
+    response_model=UploadedReceiptOut,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="uploadReceipt",
+    responses={413: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+)
+def upload_receipt(
+    lease_id: uuid.UUID,
+    file: UploadFile,
+    amount: Annotated[PositiveMoney, Form()],
+    paid_on: Annotated[dt.date, Form()],
+    auth: CurrentAuth,
+    db: DbSession,
+) -> UploadedReceiptOut:
+    """A receipt the tenant sent to the owner's own WhatsApp. Reported, never confirmed here."""
+    lease = get_owned(db, Lease, lease_id, auth.org_id, for_update=True)
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
+    if paid_on > local_today(org.timezone):
+        raise api_error(422, "future_date", "La fecha del pago no puede ser en el futuro.")
+    content = file.file.read(MAX_RECEIPT_BYTES + 1)
+    try:
+        payment = owner_receipts.upload(
+            db,
+            lease,
+            content=content,
+            declared_mime=file.content_type,
+            amount=amount,
+            paid_on=paid_on,
+            user_id=auth.user.id,
+        )
+    except owner_receipts.FileNotAcceptedError as rejected:
+        if rejected.reason == RejectReason.TOO_LARGE:
+            raise api_error(
+                413, "file_too_large", "El archivo pasa de 10 MB. Prueba con uno más pequeño."
+            ) from None
+        raise api_error(
+            422,
+            "file_not_accepted",
+            "No pudimos abrir ese archivo. Sube la foto (JPG o PNG) o el PDF del comprobante.",
+        ) from None
+    db.commit()
+    return UploadedReceiptOut(
+        payment_id=payment.id,
+        status=payment.status,
+        amount=payment.amount,
+        paid_on=payment.paid_on,
+    )
+
+
+@router.post(
+    "/{lease_id}/opt-out",
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="recordOptOut",
+)
+def record_opt_out(lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> Response:
+    """The tenant asked the owner to stop the notices. Only the tenant can turn them back on."""
+    lease = get_owned(db, Lease, lease_id, auth.org_id, for_update=True)
+    tenant_actions.opt_out(
+        db,
+        recipient_for_lease(db, lease),
+        by="owner",
+        actor=ActorType.OWNER,
+        user_id=auth.user.id,
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
