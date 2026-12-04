@@ -33,6 +33,7 @@ PAYMENT_SOURCE_ES = {
     PaymentSource.WHATSAPP_RECEIPT: "Comprobante por WhatsApp",
     PaymentSource.MANUAL_CASH: "Efectivo",
     PaymentSource.CARD_LINK: "Enlace de pago",
+    PaymentSource.OWNER_UPLOAD: "Comprobante subido por ti",
 }
 
 

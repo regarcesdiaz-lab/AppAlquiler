@@ -26,6 +26,7 @@ __all__ = [
     "MessageDirection",
     "MessageKind",
     "MessageStatus",
+    "NoticeChannel",
     "PaymentSource",
     "PaymentStatus",
     "PromiseCreator",
@@ -65,6 +66,7 @@ class AccountType(StrEnum):
 class ConsentMethod(StrEnum):
     CONTRACT_CLAUSE = "contract_clause"
     WHATSAPP_REPLY = "whatsapp_reply"
+    PORTAL = "portal"  # the tenant turned the notices back on from the portal
 
 
 class LedgerEntryType(StrEnum):
@@ -84,6 +86,7 @@ class PaymentSource(StrEnum):
     WHATSAPP_RECEIPT = "whatsapp_receipt"
     MANUAL_CASH = "manual_cash"
     CARD_LINK = "card_link"
+    OWNER_UPLOAD = "owner_upload"  # the tenant sent the receipt to the owner, who uploaded it
 
 
 class PromiseStatus(StrEnum):
@@ -107,6 +110,15 @@ class MessageChannel(StrEnum):
     WHATSAPP = "whatsapp"
     EMAIL = "email"
     PUSH = "push"
+    ASSISTED = "assisted"  # prepared here, sent by the owner from their own WhatsApp
+    PORTAL = "portal"  # written by the tenant on their portal page
+
+
+class NoticeChannel(StrEnum):
+    """How notices to tenants go out: from the central number, or by the owner's own hand."""
+
+    AUTOMATIC = "automatic"
+    ASSISTED = "assisted"
 
 
 class MessageDirection(StrEnum):
@@ -121,6 +133,8 @@ class MessageStatus(StrEnum):
     READ = "read"
     FAILED = "failed"
     RECEIVED = "received"  # inbound messages only
+    READY = "ready"  # assisted: waiting for the owner to send it
+    EXPIRED = "expired"  # assisted: nobody sent it in time
 
 
 class ContactType(StrEnum):
@@ -168,6 +182,8 @@ class InboxItemType(StrEnum):
     ISSUE_REPORTED = "issue_reported"
     TENANT_MESSAGE = "tenant_message"  # the assistant could not answer on its own
     CONSENT_REVOKED = "consent_revoked"
+    NOTICE_READY = "notice_ready"  # an assisted notice the owner can send now
+    RECEIPT_TO_REVIEW = "receipt_to_review"  # a receipt arrived and nobody has checked it
     OVERDUE_ESCALATION = "overdue_escalation"  # still unpaid after the rule set's escalation day
 
 

@@ -1,25 +1,36 @@
-"""Outbound WhatsApp messages: the rules decide, the queue sends, statuses come back.
+"""Outbound messages: the rules decide, the channel is chosen, statuses come back.
 
 ``send`` never talks to WhatsApp. It asks the rules engine (CLAUDE.md, rule 4), stores the
 ``Message`` as ``queued`` with its timeline event, and schedules the ``send_message`` job (right
 away, or at the next contact window when only the window blocks it). The job checks the rules
 again at send time (a BAJA may have arrived meanwhile), picks a session message when the
 number's 24-hour window is open or the approved template otherwise, and records the result.
+
+**Two ways out** (rule 15). What the business starts (reminders, welcome, receipts) goes by the
+organization's channel: ``automatic`` (the central number, above) or ``assisted``, where the
+message becomes a ``ready`` notice in the owner's list and the owner sends it from their own
+WhatsApp. The rules are the same for both and run first. A message the central number can't
+deliver becomes a ready notice by itself, after checking the rules again. Answers to the tenant
+never go assisted: they leave by the door the tenant used.
+
+The tenant's portal link is a key, so stored messages only carry a placeholder; it is filled in
+when the text is handed to the channel or shown to the owner.
 """
 
 import datetime as dt
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.channels.whatsapp import get_whatsapp_channel
 from app.channels.whatsapp.base import (
     Button,
     ButtonsSend,
+    LinkButton,
     OutboundContent,
     SessionContent,
     StatusUpdate,
@@ -29,7 +40,14 @@ from app.channels.whatsapp.base import (
     content_from_json,
     content_to_json,
 )
-from app.channels.whatsapp.templates import Tone, catalog, tone_for
+from app.channels.whatsapp.templates import (
+    LINK_PLACEHOLDER,
+    Tone,
+    catalog,
+    portal_base_url,
+    tone_for,
+)
+from app.core.config import get_settings
 from app.core.timezone import business_zone, utc_now
 from app.domain.holidays import load_holidays
 from app.domain.messaging_rules import (
@@ -48,6 +66,7 @@ from app.models import (
     AssistantProfile,
     Building,
     ConsentRecord,
+    InboxItem,
     Lease,
     Message,
     Organization,
@@ -61,13 +80,17 @@ from app.models import (
 from app.models.enums import (
     ActorType,
     ContactType,
+    InboxItemStatus,
+    InboxItemType,
     MessageChannel,
     MessageContentType,
     MessageDirection,
     MessageStatus,
+    NoticeChannel,
     PaymentStatus,
     PromiseStatus,
 )
+from app.services import inbox, portal, receipt_review
 from app.services.lease_state import RuleSource, contact_rules
 from app.services.timeline import record_event
 
@@ -78,9 +101,26 @@ EARLY_TOLERANCE = dt.timedelta(minutes=1)
 PAYLOAD_PREFIX = "v1"
 APARTMENT_PREFIXES = ("apto", "apt", "apartamento", "casa", "local", "estudio", "ph")
 DEFAULT_ASSISTANT_NAME = "Asistente"
+# What the owner and the timeline read where the tenant reads their link.
+LINK_IN_HISTORY = "(su enlace personal)"
+# Reminders are only good for the day; a welcome or a receipt can wait for the owner a while.
+NOTICE_LIFE = dt.timedelta(days=7)
+NOTICE_PRIORITY = 2
+NOTICE_NAMES = {
+    MessageKind.COLLECTION_REMINDER: "un recordatorio de pago",
+    MessageKind.WELCOME: "la bienvenida con su enlace",
+    MessageKind.RECEIPT: "el recibo de su pago",
+}
 NO_NEXT_TIME = frozenset(
-    {BlockReason.NO_CONSENT, BlockReason.CONSENT_REVOKED, BlockReason.PENDING_PAYMENT}
+    {
+        BlockReason.NO_CONSENT,
+        BlockReason.CONSENT_REVOKED,
+        BlockReason.PENDING_PAYMENT,
+        BlockReason.RECEIPT_TO_REVIEW,
+    }
 )
+# These never reached the tenant, so they don't count for the frequency limits.
+NOT_COUNTED = (MessageStatus.FAILED, MessageStatus.EXPIRED)
 
 STATUS_RANK = {
     MessageStatus.QUEUED: 0,
@@ -224,6 +264,7 @@ def _decision(
     reminders: list[dt.datetime] = []
     promise_date: dt.date | None = None
     pending_payment = False
+    receipt_waits = False
     if to.lease is not None:
         row = latest_consent(db, to.lease.id)
         if row is not None:
@@ -234,7 +275,8 @@ def _decision(
                 Message.lease_id == to.lease.id,
                 Message.direction == MessageDirection.OUTBOUND,
                 Message.kind == MessageKind.COLLECTION_REMINDER,
-                Message.status != MessageStatus.FAILED,
+                Message.status.not_in(NOT_COUNTED),
+                or_(Message.status != MessageStatus.READY, Message.expires_at > now),
                 Message.created_at >= now - WEEK,
             )
             if exclude_message_id is not None:
@@ -259,6 +301,7 @@ def _decision(
                 )
                 is not None
             )
+            receipt_waits = receipt_review.holds_reminders(db, to.lease, to.org.timezone, now)
     elif kind in BUSINESS_INITIATED:
         raise ValueError(f"{kind} messages need a lease")
     return validate_send(
@@ -269,6 +312,7 @@ def _decision(
             reminders_sent=reminders,
             active_promise_date=promise_date,
             has_pending_payment=pending_payment,
+            has_receipt_to_review=receipt_waits,
         ),
         to.rules,
         load_holidays(),
@@ -276,7 +320,7 @@ def _decision(
     )
 
 
-def _next_window(to: Recipient, now: dt.datetime) -> dt.datetime | None:
+def next_window(to: Recipient, now: dt.datetime) -> dt.datetime | None:
     try:
         return next_contact_time(now, to.rules, load_holidays(), to.zone)
     except ValueError:
@@ -292,15 +336,22 @@ def template_content(
     body = cat.render_template(template_key, to.tone, params)
     footer = cat.footer(to.tone) if definition.footer else None
     lease_id = to.lease.id if to.lease else None
-    buttons = tuple(Button(button_payload(b.action, lease_id), b.text) for b in definition.buttons)
+    buttons = tuple(
+        Button(button_payload(b.action or "", lease_id), b.text) for b in definition.quick_replies
+    )
+    link = definition.link_button
     template = TemplateSend(
         name=definition.meta_name(to.tone),
         language=cat.language,
         params={name: params[name] for name in definition.variables},
         buttons=buttons,
+        link_button=LinkButton(link.text, portal_base_url()) if link else None,
         footer=footer,
         preview=body,
     )
+    if link is not None:
+        # A session message can't mix quick replies and links: the link goes in the text.
+        body = f"{body}\n\n{link.text}: {LINK_PLACEHOLDER}"
     session: SessionContent
     if buttons:
         session = ButtonsSend(body=body, buttons=buttons, footer=footer)
@@ -332,17 +383,22 @@ def send(
     user_id: uuid.UUID | None = None,
     wait_for_window: bool = True,
 ) -> Message:
-    """Validate and queue one message. Raises SendBlockedError when the rules say no."""
+    """Validate one message and queue it, or leave it ready for the owner in assisted mode.
+
+    Raises SendBlockedError when the rules say no.
+    """
     if template is None and session is None:
         raise ValueError("A message needs a template or a session content")
     now = utc_now()
-    decision = _decision(db, to, kind, now)
+    assisted = kind in BUSINESS_INITIATED and notice_channel(to.org) == NoticeChannel.ASSISTED
+    ready = _ready_notice(db, to.lease, kind, now) if to.lease else None
+    decision = _decision(db, to, kind, now, exclude_message_id=ready.id if ready else None)
     scheduled_for: dt.datetime | None = None
     if not decision.allowed:
         next_time = None
         # Waiting for a time window makes sense; waiting for consent or the owner doesn't.
         if not NO_NEXT_TIME & set(decision.reasons):
-            next_time = _next_window(to, now)
+            next_time = next_window(to, now)
         if decision.only_outside_window and wait_for_window and next_time is not None:
             scheduled_for = next_time
         else:
@@ -359,6 +415,11 @@ def send(
                     reasons=[r.value for r in decision.reasons],
                 )
             raise SendBlockedError(decision, next_time)
+
+    if ready is not None:
+        if assisted:
+            return ready  # already waiting for the owner: one notice, not two
+        cancel_notice(db, ready, to.lease, "replaced")
 
     payload: dict[str, Any] = {"text_key": text_key}
     body = ""
@@ -391,6 +452,9 @@ def send(
     )
     db.add(message)
     db.flush()
+    if assisted and scheduled_for is None:
+        _make_ready(db, message, to, now, actor=actor, user_id=user_id)
+        return message
     record_event(
         db,
         to.org.id,
@@ -424,6 +488,280 @@ def send_welcome(db: Session, lease: Lease, user_id: uuid.UUID | None = None) ->
         )
     except SendBlockedError:
         return None
+
+
+# -- assisted mode -----------------------------------------------------------------------------
+
+
+def notice_channel(org: Organization) -> NoticeChannel:
+    """How notices of this organization go out now.
+
+    Without a central number that really sends (production before Meta's approval) every notice
+    is assisted, whatever the organization chose.
+    """
+    if not get_settings().automatic_notices_available:
+        return NoticeChannel.ASSISTED
+    return org.notice_channel
+
+
+def _ready_notice(db: Session, lease: Lease, kind: MessageKind, now: dt.datetime) -> Message | None:
+    if kind not in BUSINESS_INITIATED:
+        return None
+    return db.scalar(
+        select(Message)
+        .where(
+            Message.organization_id == lease.organization_id,
+            Message.lease_id == lease.id,
+            Message.kind == kind,
+            Message.status == MessageStatus.READY,
+            Message.expires_at > now,
+        )
+        .order_by(Message.created_at.desc())
+        .limit(1)
+    )
+
+
+def _assisted_text(message: Message, to: Recipient, link: str) -> str:
+    payload = message.payload
+    return catalog().render_assisted(
+        payload["template_key"], to.tone, payload["template"]["params"], link
+    )
+
+
+def assisted_text(db: Session, message: Message, to: Recipient) -> str:
+    """The text to send, with the tenant's working link. Never stored or logged."""
+    assert to.lease is not None
+    return _assisted_text(message, to, portal.url_for(portal.ensure_link(db, to.lease)))
+
+
+def _with_link(db: Session, to: Recipient, content: OutboundContent) -> OutboundContent:
+    """The copy handed to the channel, with the tenant's link where the stored one has a gap."""
+    if to.lease is None:
+        return content
+    if isinstance(content, TemplateSend):
+        if content.link_button is None:
+            return content
+        token = portal.token_for(portal.ensure_link(db, to.lease))
+        return replace(content, link_button=replace(content.link_button, suffix=token))
+    if LINK_PLACEHOLDER not in content.body:
+        return content
+    url = portal.url_for(portal.ensure_link(db, to.lease))
+    return replace(content, body=content.body.replace(LINK_PLACEHOLDER, url))
+
+
+def check_notice(db: Session, to: Recipient, message: Message, now: dt.datetime) -> SendDecision:
+    """May this ready notice be sent right now? Things change after it was prepared."""
+    assert message.kind is not None
+    return _decision(db, to, message.kind, now, exclude_message_id=message.id)
+
+
+def notice_expiry(kind: MessageKind | None, now: dt.datetime, zone: ZoneInfo) -> dt.datetime:
+    if kind != MessageKind.COLLECTION_REMINDER:
+        return now + NOTICE_LIFE
+    tomorrow = now.astimezone(zone).date() + dt.timedelta(days=1)
+    return dt.datetime.combine(tomorrow, dt.time(0), tzinfo=zone)
+
+
+def _make_ready(
+    db: Session,
+    message: Message,
+    to: Recipient,
+    now: dt.datetime,
+    *,
+    actor: ActorType = ActorType.SYSTEM,
+    user_id: uuid.UUID | None = None,
+) -> None:
+    """The rules said yes: leave the notice in the owner's list ("Avisos de hoy")."""
+    assert to.lease is not None and message.kind is not None
+    message.channel = MessageChannel.ASSISTED
+    message.status = MessageStatus.READY
+    message.content_type = MessageContentType.TEXT
+    message.template = None
+    message.body = _assisted_text(message, to, LINK_IN_HISTORY)
+    message.scheduled_for = None
+    message.expires_at = notice_expiry(message.kind, now, to.zone)
+    message.status_updated_at = now
+    db.flush()
+    inbox.create_item(
+        db,
+        to.lease,
+        InboxItemType.NOTICE_READY,
+        f"Aviso listo para enviar a {to.full_name}: {NOTICE_NAMES[message.kind]}.",
+        NOTICE_PRIORITY,
+        message_id=message.id,
+    )
+    record_event(
+        db,
+        to.org.id,
+        "notice.prepared",
+        lease=to.lease,
+        actor=actor,
+        user_id=user_id,
+        expires_at=message.expires_at,
+        after_failure=message.error is not None,
+        **_event_payload(message),
+    )
+    schedule(db, "expire_notice", str(message.id), at=message.expires_at)
+
+
+def _fall_back_to_assisted(db: Session, message: Message, now: dt.datetime) -> None:
+    """The central number couldn't deliver a notice: the same message goes to the owner's list.
+
+    The rules are checked again. A reminder that failed outside the contact window stays failed
+    (it isn't carried over to another day); a welcome or a receipt waits for the next window.
+    """
+    if message.kind not in BUSINESS_INITIATED or not message.payload.get("template"):
+        return
+    to = _recipient_for_message(db, message)
+    if to is None or to.lease is None or not to.lease.is_active:
+        return
+    decision = _decision(db, to, message.kind, now, exclude_message_id=message.id)
+    if decision.allowed:
+        _make_ready(db, message, to, now)
+        return
+    if message.kind == MessageKind.COLLECTION_REMINDER or not decision.only_outside_window:
+        return
+    next_time = next_window(to, now)
+    if next_time is None:
+        return
+    message.channel = MessageChannel.ASSISTED
+    message.status = MessageStatus.QUEUED
+    message.scheduled_for = next_time
+    db.flush()
+    record_event(
+        db,
+        message.organization_id,
+        "message.scheduled",
+        lease=to.lease,
+        actor=ActorType.SYSTEM,
+        scheduled_for=next_time,
+        **_event_payload(message),
+    )
+    schedule(db, "send_message", str(message.id), at=next_time)
+
+
+def _notice_item(db: Session, message: Message) -> InboxItem | None:
+    return db.scalar(
+        select(InboxItem).where(
+            InboxItem.organization_id == message.organization_id,
+            InboxItem.message_id == message.id,
+            InboxItem.type == InboxItemType.NOTICE_READY,
+            InboxItem.status == InboxItemStatus.OPEN,
+        )
+    )
+
+
+def _close_notice(
+    db: Session,
+    message: Message,
+    lease: Lease | None,
+    event: str,
+    *,
+    item_status: InboxItemStatus = InboxItemStatus.RESOLVED,
+    actor: ActorType = ActorType.SYSTEM,
+    user_id: uuid.UUID | None = None,
+    reason: str | None = None,
+) -> None:
+    now = utc_now()
+    message.status_updated_at = now
+    db.flush()
+    # The notice's own event says it all: no separate "inbox.resolved".
+    item = _notice_item(db, message)
+    if item is not None:
+        item.status = item_status
+        item.resolved_at = now
+        db.flush()
+    record_event(
+        db,
+        message.organization_id,
+        event,
+        lease=lease,
+        actor=actor,
+        user_id=user_id,
+        reason=reason,
+        **_event_payload(message),
+    )
+
+
+def cancel_notice(
+    db: Session,
+    message: Message,
+    lease: Lease | None,
+    reason: str,
+    *,
+    actor: ActorType = ActorType.SYSTEM,
+    user_id: uuid.UUID | None = None,
+) -> None:
+    """Take a ready notice off the list without sending it."""
+    message.status = MessageStatus.FAILED
+    message.error = f"cancelled: {reason}"
+    _close_notice(
+        db,
+        message,
+        lease,
+        "notice.cancelled",
+        item_status=InboxItemStatus.DISMISSED,
+        actor=actor,
+        user_id=user_id,
+        reason=reason,
+    )
+
+
+def _ready_of(db: Session, lease: Lease) -> list[Message]:
+    return list(
+        db.scalars(
+            select(Message).where(
+                Message.organization_id == lease.organization_id,
+                Message.lease_id == lease.id,
+                Message.status == MessageStatus.READY,
+            )
+        ).all()
+    )
+
+
+def cancel_ready_reminders(db: Session, lease: Lease, reason: str) -> int:
+    """The tenant paid, or says so: a reminder nobody sent yet is out of date."""
+    notices = [m for m in _ready_of(db, lease) if m.kind == MessageKind.COLLECTION_REMINDER]
+    for message in notices:
+        cancel_notice(db, message, lease, reason)
+    return len(notices)
+
+
+def stop_lease_notices(db: Session, lease: Lease, reason: str) -> None:
+    """The lease ended: nothing prepared or scheduled for it goes out."""
+    for message in _ready_of(db, lease):
+        cancel_notice(db, message, lease, reason)
+    cancel_queued(db, lease, reason)
+
+
+@job("expire_notice")
+def expire_notice(db: Session, message_id: str) -> None:
+    """Nobody sent it in time. It doesn't pile up: tomorrow has its own notice, if any."""
+    message = db.scalar(
+        select(Message).where(Message.id == uuid.UUID(message_id)).with_for_update()
+    )
+    if message is None or message.status != MessageStatus.READY or message.expires_at is None:
+        return
+    if utc_now() < message.expires_at:
+        schedule(db, "expire_notice", message_id, at=message.expires_at)
+        return
+    message.status = MessageStatus.EXPIRED
+    lease = db.get(Lease, message.lease_id) if message.lease_id else None
+    _close_notice(db, message, lease, "notice.expired", item_status=InboxItemStatus.DISMISSED)
+
+
+def mark_notice_sent(db: Session, message: Message, to: Recipient, user_id: uuid.UUID) -> None:
+    """The owner says they sent it: only they can know."""
+    now = utc_now()
+    message.status = MessageStatus.SENT
+    message.sent_at = now
+    message.contact_phone = to.phone
+    _close_notice(
+        db, message, to.lease, "notice.sent_by_owner", actor=ActorType.OWNER, user_id=user_id
+    )
+
+
+# -- the queue ---------------------------------------------------------------------------------
 
 
 def _recipient_for_message(db: Session, message: Message) -> Recipient | None:
@@ -474,9 +812,12 @@ def deliver(db: Session, message_id: uuid.UUID) -> None:
         _fail(db, message, None, "message.failed", "recipient_not_found")
         return
     assert message.kind is not None
+    if to.lease and not to.lease.is_active and message.kind in BUSINESS_INITIATED:
+        _fail(db, message, to.lease, "message.cancelled", "cancelled: lease_ended")
+        return
     decision = _decision(db, to, message.kind, now, exclude_message_id=message.id)
     if not decision.allowed:
-        next_time = _next_window(to, now) if decision.only_outside_window else None
+        next_time = next_window(to, now) if decision.only_outside_window else None
         if next_time is not None:
             message.scheduled_for = next_time
             db.flush()
@@ -495,6 +836,13 @@ def deliver(db: Session, message_id: uuid.UUID) -> None:
         _fail(db, message, to.lease, "message.cancelled", f"cancelled: {reasons}")
         return
 
+    if message.kind in BUSINESS_INITIATED and (
+        message.channel == MessageChannel.ASSISTED
+        or notice_channel(to.org) == NoticeChannel.ASSISTED
+    ):
+        _make_ready(db, message, to, now)
+        return
+
     content: OutboundContent | None = None
     if window_open(db, to.phone, now) and message.payload.get("session"):
         content = content_from_json(message.payload["session"])
@@ -505,10 +853,11 @@ def deliver(db: Session, message_id: uuid.UUID) -> None:
         return
 
     try:
-        provider_id = get_whatsapp_channel().send(to.phone, content)
+        provider_id = get_whatsapp_channel().send(to.phone, _with_link(db, to, content))
     except WhatsAppError as exc:
         code = f"{exc.code}: " if exc.code is not None else ""
         _fail(db, message, to.lease, "message.failed", f"{code}{exc}")
+        _fall_back_to_assisted(db, message, now)
         return
     message.provider_message_id = provider_id
     message.status = MessageStatus.SENT
@@ -562,6 +911,8 @@ def apply_status(db: Session, update: StatusUpdate) -> bool:
     )
     if message is None or message.status == MessageStatus.FAILED:
         return False
+    if message.channel != MessageChannel.WHATSAPP:
+        return False  # it already failed and became an assisted notice: a late status is noise
     new = MessageStatus(update.status)
     if new == MessageStatus.FAILED:
         if message.status == MessageStatus.READ:
@@ -591,4 +942,6 @@ def apply_status(db: Session, update: StatusUpdate) -> bool:
         error=message.error if new == MessageStatus.FAILED else None,
         **_event_payload(message),
     )
+    if new == MessageStatus.FAILED:
+        _fall_back_to_assisted(db, message, utc_now())
     return True

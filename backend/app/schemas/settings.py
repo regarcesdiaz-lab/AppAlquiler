@@ -14,7 +14,7 @@ from app.domain.rule_templates import (
     LateFeeType,
     RuleTemplate,
 )
-from app.models.enums import AccountType, AssistantTone
+from app.models.enums import AccountType, AssistantTone, NoticeChannel
 from app.schemas.common import ApiModel
 
 ContactDay = Annotated[int, Field(ge=1, le=6)]  # ISO weekday; Sunday (7) is never allowed
@@ -132,3 +132,14 @@ class BankAccountOut(ApiModel):
     holder_name: str
     alias: str | None
     is_active: bool
+
+
+class NoticeSettingsIn(BaseModel):
+    channel: NoticeChannel
+
+
+class NoticeSettingsOut(BaseModel):
+    """``channel`` is how notices go out now. Automatic needs a central number that can send."""
+
+    channel: NoticeChannel
+    automatic_available: bool

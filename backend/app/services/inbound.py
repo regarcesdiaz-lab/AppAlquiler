@@ -12,7 +12,8 @@
    answer. No candidate → a polite generic reply (at most once a day).
    BAJA and ALTA without context apply to all the number's leases, without asking.
 4. **What to do**: keywords (MENÚ, BAJA, ALTA), buttons and list rows, receipts (images and
-   PDF, checked by content), free text and unplayable media (a pending item for the owner).
+   PDF, checked by content), free text and unplayable media (a pending item for the owner). The
+   work itself lives in ``services/tenant_actions.py``, shared with the tenant's portal.
 
 Queries here look the phone up across organizations on purpose: an inbound message has no
 signed-in organization. Once the lease or owner is resolved, everything is scoped to its
@@ -43,25 +44,13 @@ from app.channels.whatsapp.base import (
 from app.channels.whatsapp.parser import ParsedWebhook, parse_webhook
 from app.channels.whatsapp.templates import catalog
 from app.core.config import get_settings
-from app.core.timezone import local_today, utc_now
-from app.domain.escalation import (
-    OwnerTask,
-    consent_revoked_task,
-    tenant_message_task,
-    tenant_receipt_task,
-    tenant_unplayable_task,
-)
-from app.domain.formatting import format_dop, format_long_date
+from app.core.timezone import utc_now
 from app.domain.keywords import Keyword, detect_keyword
-from app.domain.media import EXTENSIONS, MediaCheck, RejectReason, check_receipt_file
+from app.domain.media import MediaCheck, RejectReason
 from app.domain.messaging_rules import MessageKind
-from app.domain.periods import add_months, due_date, period_of
 from app.jobs.runner import job, schedule
 from app.models import (
-    BankAccount,
     Building,
-    ConsentRecord,
-    InboxItem,
     Lease,
     Message,
     Organization,
@@ -72,30 +61,25 @@ from app.models import (
     WhatsAppInboundEvent,
 )
 from app.models.enums import (
-    AccountType,
     ActorType,
     ConsentMethod,
     ContactType,
-    InboxItemStatus,
-    InboxItemType,
     MessageChannel,
     MessageContentType,
     MessageDirection,
     MessageStatus,
 )
-from app.services import messaging
-from app.services.lease_state import load_lease_state
+from app.services import messaging, tenant_actions
 from app.services.messaging import (
     Recipient,
     SendBlockedError,
     apartment_label,
     button_payload,
-    latest_consent,
     parse_payload,
     recipient_for_lease,
     recipient_for_owner,
 )
-from app.services.storage import get_storage, organization_prefix
+from app.services.tenant_actions import Answer, is_opted_out
 from app.services.timeline import record_event
 
 logger = logging.getLogger(__name__)
@@ -522,9 +506,9 @@ def _handle_tenant(
     elif action in {"paid", "send_receipt"}:
         _reply_text(db, to, "send_receipt")
     elif action == "balance":
-        _reply_balance(db, to)
+        _reply_answer(db, to, tenant_actions.balance(db, to))
     elif action == "pay_info":
-        _reply(db, to, "pay_info", pay_info_content(db, to))
+        _reply_answer(db, to, tenant_actions.pay_info(db, to))
     elif action == "pay_later":
         _reply_text(db, to, "pay_later", {"propietario": to.org.name})
     elif action == "other":
@@ -532,11 +516,11 @@ def _handle_tenant(
     elif event.type in {"image", "document"}:
         _receive_receipt(db, to, message, event)
     elif event.type in UNPLAYABLE_TYPES:
-        _reply_text(db, to, "unsupported_media")
-        _owner_task(db, to, tenant_unplayable_task(to.tenant_name, event.type))
+        _reply_answer(db, to, tenant_actions.unplayable_media(db, to, event.type))
     elif event.type == "text":
-        _owner_task(db, to, tenant_message_task(to.tenant_name, event.text or ""))
-        _ack_free_text(db, to)
+        answer = tenant_actions.write_to_owner(db, to, event.text or "")
+        if not _acked_recently(db, to):
+            _reply_answer(db, to, answer)
     else:  # a button we don't know (an old template, for example)
         _reply(db, to, "menu", menu_content(to))
 
@@ -577,71 +561,25 @@ def menu_content(to: Recipient) -> ListSend:
     )
 
 
-def next_rent_due(lease: Lease, today: dt.date) -> dt.date:
-    this_month = due_date(period_of(today), lease.due_day)
-    if this_month > today:
-        return this_month
-    return due_date(add_months(period_of(today), 1), lease.due_day)
-
-
-def _reply_balance(db: Session, to: Recipient) -> None:
-    assert to.lease is not None
-    today = local_today(to.org.timezone)
-    state = load_lease_state(db, to.lease, today, to.org.timezone)
-    if state.status.amount_due > 0:
-        _reply_text(
+def _reply_answer(db: Session, to: Recipient, answer: Answer) -> Message | None:
+    if answer.template is None:
+        return _reply(db, to, answer.text_key, answer.content)
+    try:
+        return messaging.send(
             db,
             to,
-            "balance_due",
-            {"propietario": to.org.name, "monto": format_dop(state.status.amount_due)},
+            MessageKind.REPLY,
+            template=answer.template,
+            params=answer.params,
+            text_key=answer.text_key,
         )
-        return
-    _reply_text(
-        db,
-        to,
-        "balance_ok",
-        {
-            "propietario": to.org.name,
-            "monto": format_dop(to.lease.rent_amount),
-            "fecha": format_long_date(next_rent_due(to.lease, today)),
-        },
-    )
+    except SendBlockedError as blocked:
+        logger.info("WhatsApp reply %s blocked: %s", answer.text_key, blocked)
+        return None
 
 
-def pay_info_content(db: Session, to: Recipient) -> TextSend:
-    cat = catalog()
-    accounts = db.scalars(
-        select(BankAccount)
-        .where(BankAccount.organization_id == to.org.id, BankAccount.is_active)
-        .order_by(BankAccount.created_at, BankAccount.id)
-    ).all()
-    if not accounts:
-        return TextSend(cat.message("pay_info_none").render(to.tone, {"propietario": to.org.name}))
-    labels = {
-        AccountType.SAVINGS: cat.label("account_savings"),
-        AccountType.CHECKING: cat.label("account_checking"),
-    }
-    blocks = [
-        cat.message("pay_info_account").render(
-            to.tone,
-            {
-                "banco": account.bank_name,
-                "tipo": labels[account.account_type],
-                "numero": account.account_number,
-                "titular": account.holder_name,
-            },
-        )
-        for account in accounts
-    ]
-    parts = [
-        cat.message("pay_info_intro").render(to.tone, {"propietario": to.org.name}),
-        *blocks,
-        cat.message("pay_info_outro").render(to.tone),
-    ]
-    return TextSend("\n\n".join(parts))
-
-
-def _ack_free_text(db: Session, to: Recipient) -> None:
+def _acked_recently(db: Session, to: Recipient) -> bool:
+    """Several messages in a row get one "Recibido", not one each."""
     assert to.lease is not None
     since = utc_now() - FREE_TEXT_ACK_EVERY
     recent = db.scalar(
@@ -655,8 +593,7 @@ def _ack_free_text(db: Session, to: Recipient) -> None:
         )
         .limit(1)
     )
-    if recent is None:
-        _reply_text(db, to, "free_text_ack", {"propietario": to.org.name})
+    return recent is not None
 
 
 def _opt_out_notice(db: Session, to: Recipient, conversation: WhatsAppConversation) -> None:
@@ -678,105 +615,20 @@ def _opt_out_notice(db: Session, to: Recipient, conversation: WhatsAppConversati
 
 
 def _receive_receipt(db: Session, to: Recipient, message: Message, event: InboundEvent) -> None:
-    check = MediaCheck(None, RejectReason.EMPTY)
     content = b""
     if event.media_id:
         try:
-            media = get_whatsapp_channel().fetch_media(event.media_id)
-            content = media.content
-            check = check_receipt_file(content, event.media_mime)
+            content = get_whatsapp_channel().fetch_media(event.media_id).content
         except MediaTooLargeError:
             check = MediaCheck(None, RejectReason.TOO_LARGE)
+            _reply_answer(db, to, tenant_actions.reject_receipt(db, to, message, check))
+            return
         # Any other WhatsAppError propagates: the job fails and RQ retries it.
-    if not check.accepted:
-        assert check.reason is not None
-        message.payload = {
-            **message.payload,
-            "media_rejected": check.reason.value,
-            "detected_mime": check.detected,
-        }
-        db.flush()
-        record_event(
-            db,
-            to.org.id,
-            "message.media_rejected",
-            lease=to.lease,
-            actor=ActorType.SYSTEM,
-            message_id=message.id,
-            reason=check.reason.value,
-        )
-        _reply_text(db, to, "media_rejected")
-        return
-    assert check.detected is not None
-    key = (
-        f"{organization_prefix(to.org.id)}/messages/{message.id}/"
-        f"{uuid.uuid4().hex}.{EXTENSIONS[check.detected]}"
-    )
-    get_storage().save(key, content, check.detected)
-    message.media_key = key
-    message.media_mime = check.detected
-    db.flush()
-    try:
-        messaging.send(
-            db,
-            to,
-            MessageKind.REPLY,
-            template="comprobante_recibido",
-            params={"nombre": to.first_name, "propietario": to.org.name},
-            text_key="comprobante_recibido",
-        )
-    except SendBlockedError as blocked:
-        logger.info("Receipt confirmation blocked: %s", blocked)
-    _owner_task(db, to, tenant_receipt_task(to.tenant_name))
-
-
-# -- owner's pending items ---------------------------------------------------------------------
-
-
-def _owner_task(db: Session, to: Recipient, task: OwnerTask) -> InboxItem:
-    """One open "the tenant wrote" item per lease, updated with the latest message."""
-    assert to.lease is not None
-    item = db.scalar(
-        select(InboxItem).where(
-            InboxItem.organization_id == to.org.id,
-            InboxItem.lease_id == to.lease.id,
-            InboxItem.type == InboxItemType(task.inbox_type),
-            InboxItem.status == InboxItemStatus.OPEN,
-        )
-    )
-    if item is not None:
-        item.summary = task.summary
-        item.updated_at = utc_now()
-        db.flush()
-        return item
-    item = InboxItem(
-        organization_id=to.org.id,
-        lease_id=to.lease.id,
-        type=InboxItemType(task.inbox_type),
-        summary=task.summary,
-        priority=task.priority,
-    )
-    db.add(item)
-    db.flush()
-    record_event(
-        db,
-        to.org.id,
-        "inbox.created",
-        lease=to.lease,
-        actor=ActorType.SYSTEM,
-        inbox_item_id=item.id,
-        type=item.type.value,
-    )
-    return item
+    _, answer = tenant_actions.receive_receipt(db, to, message, content, event.media_mime)
+    _reply_answer(db, to, answer)
 
 
 # -- BAJA / ALTA -------------------------------------------------------------------------------
-
-
-def is_opted_out(db: Session, lease: Lease) -> bool:
-    """The tenant replied BAJA for this lease and hasn't replied ALTA since."""
-    consent = latest_consent(db, lease.id)
-    return consent is not None and consent.revoked_at is not None
 
 
 def _group_by_org(targets: list[Candidate]) -> list[list[Candidate]]:
@@ -791,32 +643,14 @@ def _opt_out(
 ) -> None:
     """BAJA: stop at once, tell each owner, confirm to the tenant (once per organization)."""
     _store_inbound(db, record, targets[0], event)
-    now = utc_now()
     for target in targets:
-        assert target.lease is not None and target.tenant is not None
-        current = db.scalar(
-            select(ConsentRecord).where(
-                ConsentRecord.organization_id == target.org.id,
-                ConsentRecord.lease_id == target.lease.id,
-                ConsentRecord.revoked_at.is_(None),
-            )
-        )
-        if current is None:
-            continue  # already off: only the confirmation is repeated
-        current.revoked_at = now
-        db.flush()
-        record_event(
+        assert target.lease is not None
+        # Already off: only the confirmation is repeated.
+        tenant_actions.opt_out(
             db,
-            target.org.id,
-            "consent.revoked",
-            lease=target.lease,
-            actor=ActorType.TENANT,
-            method="whatsapp_baja",
+            recipient_for_lease(db, target.lease),
             provider_message_id=event.provider_message_id,
         )
-        to = recipient_for_lease(db, target.lease)
-        _owner_task(db, to, consent_revoked_task(target.tenant.full_name))
-        messaging.cancel_queued(db, target.lease, "consent_revoked")
     for group in _group_by_org(targets):
         assert group[0].lease is not None
         to = recipient_for_lease(db, group[0].lease)
@@ -838,52 +672,15 @@ def _opt_in(
 ) -> None:
     """ALTA: consent again (method whatsapp_reply), close the BAJA item, confirm."""
     _store_inbound(db, record, targets[0], event)
-    now = utc_now()
     for target in targets:
-        assert target.lease is not None and target.tenant is not None
-        if not is_opted_out(db, target.lease):
-            continue
-        db.add(
-            ConsentRecord(
-                organization_id=target.org.id,
-                lease_id=target.lease.id,
-                tenant_id=target.tenant.id,
-                method=ConsentMethod.WHATSAPP_REPLY,
-                evidence=f"Respuesta ALTA por WhatsApp, mensaje {event.provider_message_id}",
-                granted_at=now,
-            )
-        )
-        db.flush()
-        record_event(
+        assert target.lease is not None
+        tenant_actions.opt_in(
             db,
-            target.org.id,
-            "consent.granted",
-            lease=target.lease,
-            actor=ActorType.TENANT,
-            method=ConsentMethod.WHATSAPP_REPLY.value,
+            recipient_for_lease(db, target.lease),
+            method=ConsentMethod.WHATSAPP_REPLY,
+            evidence=f"Respuesta ALTA por WhatsApp, mensaje {event.provider_message_id}",
             provider_message_id=event.provider_message_id,
         )
-        for item in db.scalars(
-            select(InboxItem).where(
-                InboxItem.organization_id == target.org.id,
-                InboxItem.lease_id == target.lease.id,
-                InboxItem.type == InboxItemType.CONSENT_REVOKED,
-                InboxItem.status == InboxItemStatus.OPEN,
-            )
-        ).all():
-            item.status = InboxItemStatus.RESOLVED
-            item.resolved_at = now
-            db.flush()
-            record_event(
-                db,
-                target.org.id,
-                "inbox.resolved",
-                lease=target.lease,
-                actor=ActorType.TENANT,
-                inbox_item_id=item.id,
-                status=item.status.value,
-                reason="alta",
-            )
     for group in _group_by_org(targets):
         assert group[0].lease is not None
         to = recipient_for_lease(db, group[0].lease)

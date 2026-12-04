@@ -73,6 +73,12 @@ usted = "Escriba su consulta y se la pasamos a {{propietario}}."
 variables = ["propietario"]
 text = "Recibido. Se lo pasamos a {{propietario}}."
 
+# The tenant proposed a date on their portal page; the owner still has to accept it.
+[messages.other_date_ack]
+variables = ["propietario", "fecha"]
+tu = "Recibido. Le avisamos a {{propietario}} que quieres pagar el {{fecha}}. La fecha queda acordada cuando la acepte."
+usted = "Recibido. Le avisamos a {{propietario}} que desea pagar el {{fecha}}. La fecha queda acordada cuando la acepte."
+
 [messages.unsupported_media]
 variables = []
 tu = "Por ahora no puedo escuchar notas de voz ni ver videos. Escríbeme o envía la foto del comprobante."
@@ -83,10 +89,26 @@ variables = []
 tu = "No pude abrir ese archivo. Envíame la foto (JPG o PNG) o el PDF del comprobante."
 usted = "No pude abrir ese archivo. Envíeme la foto (JPG o PNG) o el PDF del comprobante."
 
+[messages.media_too_large]
+variables = []
+tu = "Ese archivo pasa de 10 MB. Envíame una foto o un PDF más pequeño."
+usted = "Ese archivo pasa de 10 MB. Envíeme una foto o un PDF más pequeño."
+
 [messages.alta_confirmed]
 variables = ["nombre", "propietario"]
 tu = "Listo, {{nombre}}. Volverás a recibir los avisos de {{propietario}} por este número. Escribe MENÚ cuando necesites algo."
 usted = "Muy bien, {{nombre}}. Volverá a recibir los avisos de {{propietario}} por este número. Escriba MENÚ cuando necesite algo."
+
+# Shown on the portal page when the tenant turns the notices off or on there.
+[messages.portal_opt_out]
+variables = ["nombre", "propietario"]
+tu = "Listo, {{nombre}}. Ya no recibirás avisos de {{propietario}}. Puedes volver a activarlos aquí cuando quieras."
+usted = "Muy bien, {{nombre}}. Ya no recibirá avisos de {{propietario}}. Puede volver a activarlos aquí cuando desee."
+
+[messages.portal_opt_in]
+variables = ["nombre", "propietario"]
+tu = "Listo, {{nombre}}. Volverás a recibir los avisos de {{propietario}}."
+usted = "Muy bien, {{nombre}}. Volverá a recibir los avisos de {{propietario}}."
 
 [messages.opt_out_notice]
 variables = []

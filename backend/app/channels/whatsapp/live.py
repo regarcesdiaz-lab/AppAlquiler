@@ -106,6 +106,15 @@ def message_body(to: str, content: OutboundContent) -> dict[str, Any]:
                     "parameters": [{"type": "payload", "payload": button.id}],
                 }
             )
+        if content.link_button is not None:
+            components.append(
+                {
+                    "type": "button",
+                    "sub_type": "url",
+                    "index": str(len(content.buttons)),
+                    "parameters": [{"type": "text", "text": content.link_button.suffix}],
+                }
+            )
         return base | {
             "type": "template",
             "template": {

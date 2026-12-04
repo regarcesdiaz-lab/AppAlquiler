@@ -1406,6 +1406,117 @@
         }
       }
     },
+    "/v1/settings/notices": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Notice Settings",
+        "operationId": "getNoticeSettings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeSettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Update Notice Settings",
+        "description": "Notices already prepared stay as they are; the next ones use the new channel.",
+        "operationId": "updateNoticeSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoticeSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeSettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/buildings": {
       "get": {
         "tags": [
@@ -3076,6 +3187,352 @@
         }
       }
     },
+    "/v1/leases/{lease_id}/portal-link": {
+      "get": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Get Portal Link",
+        "description": "The working link and its QR; made now if the lease has none.",
+        "operationId": "getPortalLink",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalLinkOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/portal-link/regenerate": {
+      "post": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Regenerate Portal Link",
+        "description": "A new link; the previous one stops working right away.",
+        "operationId": "regeneratePortalLink",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalLinkOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/portal-link/revoke": {
+      "post": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Revoke Portal Link",
+        "description": "Stop the link without replacing it. The next notice that needs one makes a new one.",
+        "operationId": "revokePortalLink",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/receipts": {
+      "post": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Upload Receipt",
+        "description": "A receipt the tenant sent to the owner's own WhatsApp. Reported, never confirmed here.",
+        "operationId": "uploadReceipt",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_uploadReceipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedReceiptOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/opt-out": {
+      "post": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Record Opt Out",
+        "description": "The tenant asked the owner to stop the notices. Only the tenant can turn them back on.",
+        "operationId": "recordOptOut",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/imports/template.xlsx": {
       "get": {
         "tags": [
@@ -3334,6 +3791,124 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InboxItemOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notices": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "Get Notices",
+        "operationId": "listNotices",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NoticeOut"
+                  },
+                  "type": "array",
+                  "title": "Response Listnotices"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notices/{message_id}/sent": {
+      "post": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "Mark Sent",
+        "operationId": "markNoticeSent",
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeSentOut"
                 }
               }
             }
@@ -3866,6 +4441,402 @@
           }
         }
       }
+    },
+    "/v1/portal": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Get Portal",
+        "operationId": "getPortal",
+        "parameters": [
+          {
+            "name": "x-portal-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Portal-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link doesn't work (any reason)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/portal/receipts": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Send Receipt",
+        "operationId": "sendPortalReceipt",
+        "parameters": [
+          {
+            "name": "x-portal-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Portal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_sendPortalReceipt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link doesn't work (any reason)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/v1/portal/other-date": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Ask Other Date",
+        "operationId": "askPortalOtherDate",
+        "parameters": [
+          {
+            "name": "x-portal-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Portal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtherDateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link doesn't work (any reason)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/v1/portal/messages": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Send Message",
+        "operationId": "sendPortalMessage",
+        "parameters": [
+          {
+            "name": "x-portal-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Portal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalMessageIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link doesn't work (any reason)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/v1/portal/notices": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Set Notices",
+        "description": "Stop the notices (same as BAJA) or turn them back on (same as ALTA).",
+        "operationId": "setPortalNotices",
+        "parameters": [
+          {
+            "name": "x-portal-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Portal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalNoticesIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalNoticesOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link doesn't work (any reason)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4306,6 +5277,53 @@
         ],
         "title": "Body_importLeases"
       },
+      "Body_sendPortalReceipt": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_sendPortalReceipt"
+      },
+      "Body_uploadReceipt": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Paid On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "amount",
+          "paid_on"
+        ],
+        "title": "Body_uploadReceipt"
+      },
       "BuildingIn": {
         "properties": {
           "name": {
@@ -4477,7 +5495,8 @@
         "type": "string",
         "enum": [
           "contract_clause",
-          "whatsapp_reply"
+          "whatsapp_reply",
+          "portal"
         ],
         "title": "ConsentMethod"
       },
@@ -4665,6 +5684,10 @@
           "counts": {
             "$ref": "#/components/schemas/StateCounts"
           },
+          "notices_today": {
+            "type": "integer",
+            "title": "Notices Today"
+          },
           "inbox": {
             "items": {
               "$ref": "#/components/schemas/InboxItemOut"
@@ -4686,6 +5709,7 @@
           "expected",
           "collected",
           "counts",
+          "notices_today",
           "inbox",
           "rows"
         ],
@@ -5001,6 +6025,18 @@
             ],
             "title": "Issue Id"
           },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
           "type": {
             "$ref": "#/components/schemas/InboxItemType"
           },
@@ -5025,6 +6061,7 @@
           "payment_id",
           "payment_promise_id",
           "issue_id",
+          "message_id",
           "type",
           "summary",
           "priority",
@@ -5051,6 +6088,8 @@
           "issue_reported",
           "tenant_message",
           "consent_revoked",
+          "notice_ready",
+          "receipt_to_review",
           "overdue_escalation"
         ],
         "title": "InboxItemType"
@@ -5754,6 +6793,19 @@
         "type": "object",
         "title": "MeUpdate"
       },
+      "MessageKind": {
+        "type": "string",
+        "enum": [
+          "collection_reminder",
+          "welcome",
+          "receipt",
+          "reply",
+          "promise_confirmation",
+          "opt_out_confirmation",
+          "opt_out_notice"
+        ],
+        "title": "MessageKind"
+      },
       "MessageOut": {
         "properties": {
           "message": {
@@ -5766,6 +6818,171 @@
           "message"
         ],
         "title": "MessageOut"
+      },
+      "NoticeChannel": {
+        "type": "string",
+        "enum": [
+          "automatic",
+          "assisted"
+        ],
+        "title": "NoticeChannel",
+        "description": "How notices to tenants go out: from the central number, or by the owner's own hand."
+      },
+      "NoticeOut": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "inbox_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inbox Item Id"
+          },
+          "lease_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Lease Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKind"
+          },
+          "tenant_name": {
+            "type": "string",
+            "title": "Tenant Name"
+          },
+          "apartment": {
+            "type": "string",
+            "title": "Apartment"
+          },
+          "prepared_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Prepared At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "can_send": {
+            "type": "boolean",
+            "title": "Can Send"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "whatsapp_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "inbox_item_id",
+          "lease_id",
+          "kind",
+          "tenant_name",
+          "apartment",
+          "prepared_at",
+          "expires_at",
+          "reason",
+          "can_send",
+          "warning",
+          "text",
+          "whatsapp_url"
+        ],
+        "title": "NoticeOut",
+        "description": "``text`` and ``whatsapp_url`` only come when it can be sent right now."
+      },
+      "NoticeSentOut": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sent At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "sent_at"
+        ],
+        "title": "NoticeSentOut"
+      },
+      "NoticeSettingsIn": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/NoticeChannel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel"
+        ],
+        "title": "NoticeSettingsIn"
+      },
+      "NoticeSettingsOut": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/NoticeChannel"
+          },
+          "automatic_available": {
+            "type": "boolean",
+            "title": "Automatic Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "automatic_available"
+        ],
+        "title": "NoticeSettingsOut",
+        "description": "``channel`` is how notices go out now. Automatic needs a central number that can send."
       },
       "OnboardingOut": {
         "properties": {
@@ -5854,6 +7071,32 @@
           "name"
         ],
         "title": "OrganizationUpdate"
+      },
+      "OtherDateIn": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date"
+        ],
+        "title": "OtherDateIn"
       },
       "PasswordChangeIn": {
         "properties": {
@@ -6042,7 +7285,8 @@
         "enum": [
           "whatsapp_receipt",
           "manual_cash",
-          "card_link"
+          "card_link",
+          "owner_upload"
         ],
         "title": "PaymentSource"
       },
@@ -6082,6 +7326,272 @@
           "outstanding"
         ],
         "title": "PeriodBalanceOut"
+      },
+      "PortalAccountOut": {
+        "properties": {
+          "bank_name": {
+            "type": "string",
+            "title": "Bank Name"
+          },
+          "account_type": {
+            "type": "string",
+            "title": "Account Type"
+          },
+          "account_number": {
+            "type": "string",
+            "title": "Account Number"
+          },
+          "holder_name": {
+            "type": "string",
+            "title": "Holder Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bank_name",
+          "account_type",
+          "account_number",
+          "holder_name"
+        ],
+        "title": "PortalAccountOut"
+      },
+      "PortalAnswer": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "PortalAnswer",
+        "description": "What the assistant answers, in the tenant's tone."
+      },
+      "PortalLinkOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "qr_png": {
+            "type": "string",
+            "title": "Qr Png"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "qr_png",
+          "created_at",
+          "last_opened_at"
+        ],
+        "title": "PortalLinkOut"
+      },
+      "PortalMessageIn": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "PortalMessageIn"
+      },
+      "PortalNoticesIn": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "PortalNoticesIn"
+      },
+      "PortalNoticesOut": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "notices": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "none"
+            ],
+            "title": "Notices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "notices"
+        ],
+        "title": "PortalNoticesOut"
+      },
+      "PortalOut": {
+        "properties": {
+          "tone": {
+            "type": "string",
+            "enum": [
+              "tu",
+              "usted"
+            ],
+            "title": "Tone"
+          },
+          "first_name": {
+            "type": "string",
+            "title": "First Name"
+          },
+          "owner_name": {
+            "type": "string",
+            "title": "Owner Name"
+          },
+          "assistant_name": {
+            "type": "string",
+            "title": "Assistant Name"
+          },
+          "apartment": {
+            "type": "string",
+            "title": "Apartment"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TenantState"
+          },
+          "amount_due": {
+            "type": "string",
+            "title": "Amount Due"
+          },
+          "days_late": {
+            "type": "integer",
+            "title": "Days Late"
+          },
+          "next_amount": {
+            "type": "string",
+            "title": "Next Amount"
+          },
+          "next_due_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Next Due On"
+          },
+          "promise_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promise Date"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/PortalAccountOut"
+            },
+            "type": "array",
+            "title": "Accounts"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/PortalPaymentOut"
+            },
+            "type": "array",
+            "title": "Payments"
+          },
+          "notices": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off",
+              "none"
+            ],
+            "title": "Notices"
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "title": "Today"
+          },
+          "max_other_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Max Other Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tone",
+          "first_name",
+          "owner_name",
+          "assistant_name",
+          "apartment",
+          "state",
+          "amount_due",
+          "days_late",
+          "next_amount",
+          "next_due_on",
+          "promise_date",
+          "accounts",
+          "payments",
+          "notices",
+          "today",
+          "max_other_date"
+        ],
+        "title": "PortalOut"
+      },
+      "PortalPaymentOut": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Paid On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "paid_on"
+        ],
+        "title": "PortalPaymentOut"
       },
       "PromiseCreator": {
         "type": "string",
@@ -6326,6 +7836,16 @@
           "body": {
             "type": "string",
             "title": "Body"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoticeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6334,7 +7854,8 @@
           "status",
           "body"
         ],
-        "title": "ReminderOut"
+        "title": "ReminderOut",
+        "description": "``notice``: in assisted mode nothing was sent yet; the owner sends this one."
       },
       "ReminderStepModel": {
         "properties": {
@@ -7132,6 +8653,35 @@
         },
         "type": "object",
         "title": "UnitUpdate"
+      },
+      "UploadedReceiptOut": {
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Payment Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Paid On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payment_id",
+          "status",
+          "amount",
+          "paid_on"
+        ],
+        "title": "UploadedReceiptOut"
       },
       "UserOut": {
         "properties": {

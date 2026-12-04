@@ -12,7 +12,7 @@ from app.channels.whatsapp.simulator import SimulatorChannel
 from app.core.config import get_settings
 from app.main import create_app
 from app.models import Message, WhatsAppInboundEvent
-from app.models.enums import MessageDirection, MessageStatus
+from app.models.enums import MessageDirection, MessageStatus, PaymentStatus
 from tests.api_utils import make_owner, make_portfolio
 from tests.whatsapp_utils import EXE_BYTES, JPEG_BYTES
 
@@ -44,6 +44,7 @@ def test_page_is_served(client: TestClient) -> None:
 def test_simulator_does_not_exist_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("SECRET_KEY", "x" * 40)
+    monkeypatch.setenv("PORTAL_LINK_KEY", "p" * 40)
     get_settings.cache_clear()
     try:
         production = create_app()
@@ -171,3 +172,34 @@ def test_contacts_list_tenants_owners_and_other_numbers(
     contacts = {c["phone"]: c for c in client.get(f"{API}/contacts").json()}
     assert contacts[PHONE]["roles"][0]["role"] == "tenant"
     assert contacts["+18095559999"]["roles"] == []
+
+
+# -- assisted mode and the portal, until the app has those screens -----------------------------
+
+
+def test_assisted_notice_from_the_page(
+    client: TestClient, db_session: Session, tenant_chat
+) -> None:
+    tenant_chat.payment.status = PaymentStatus.REJECTED
+    db_session.commit()
+    (lease,) = chat(client)["leases"]
+    assert lease["channel"] == "automatic" and lease["notices"] == []
+    org = f"{API}/organizations/{lease['org_id']}/channel"
+    assert client.put(org, json={"channel": "assisted"}).json() == {"channel": "assisted"}
+    reminder = f"{API}/leases/{lease['lease_id']}/reminder"
+    assert client.post(reminder).json() == {"status": "ready"}
+    (notice,) = chat(client)["leases"][0]["notices"]
+    assert notice["can_send"] and notice["whatsapp_url"].startswith("https://wa.me/18095550101?")
+    sent = f"{API}/notices/{notice['message_id']}/sent"
+    assert client.post(sent).json() == {"status": "sent"}
+    assert client.post(sent).status_code == 409
+    assert chat(client)["leases"][0]["notices"] == []
+    again = client.post(reminder)
+    assert again.status_code == 409 and "máximo de recordatorios de hoy" in again.json()["detail"]
+
+
+def test_portal_link_from_the_page(client: TestClient, tenant_chat) -> None:
+    body = client.get(f"{API}/leases/{tenant_chat.lease.id}/portal").json()
+    assert body["qr_png"].startswith("data:image/png;base64,")
+    token = body["url"].rsplit("/", 1)[1]
+    assert client.get("/v1/portal", headers={"X-Portal-Token": token}).status_code == 200

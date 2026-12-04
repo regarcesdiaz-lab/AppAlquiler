@@ -75,12 +75,20 @@ class ListRowOut:
 
 
 @dataclass(frozen=True)
+class LinkButton:
+    title: str
+    base_url: str  # approved with the template
+    suffix: str = ""  # the tenant's token: only set on the copy handed to the channel
+
+
+@dataclass(frozen=True)
 class TemplateSend:
     name: str  # approved name, e.g. "aviso_amable_tu"
     language: str
     params: dict[str, str]
     # One payload per quick-reply button, in the template's order; titles only for display.
     buttons: tuple[Button, ...] = ()
+    link_button: LinkButton | None = None  # after the quick replies
     footer: str | None = None
     header_document_id: str | None = None
     header_document_filename: str | None = None
@@ -126,6 +134,7 @@ def content_from_json(data: dict[str, Any]) -> OutboundContent:
             **{
                 **data,
                 "buttons": tuple(Button(**b) for b in data.get("buttons", ())),
+                "link_button": LinkButton(**link) if (link := data.get("link_button")) else None,
             }
         )
     if kind == "text":

@@ -4,7 +4,8 @@ Two ways to sign in, never both on the same request:
 
 * ``Authorization: Bearer <access JWT>`` (mobile app). No cookies, so no CSRF.
 * Session cookie (web panel). Every unsafe method (POST/PUT/PATCH/DELETE) must carry the
-  ``X-CSRF-Token`` header and, when the browser sends ``Origin``, come from an allowed origin.
+  ``X-CSRF-Token`` header. Any request whose ``Origin`` isn't the panel is refused, also GET:
+  the tenant portal's origin may call the API, but never with the owner's session.
 """
 
 import base64
@@ -97,16 +98,17 @@ def _from_cookie(db: Session, request: Request, token: str) -> AuthContext:
         or session.last_seen_at + dt.timedelta(days=settings.SESSION_IDLE_DAYS) <= now
     ):
         raise unauthenticated("Tu sesión venció. Vuelve a entrar.")
-    if request.method in UNSAFE_METHODS:
-        origin = request.headers.get("origin")
-        if origin is not None and origin not in settings.CORS_ORIGINS:
-            raise api_error(status.HTTP_403_FORBIDDEN, "origin_not_allowed", "Origen no permitido.")
-        if not csrf_token_matches(token, request.headers.get("x-csrf-token")):
-            raise api_error(
-                status.HTTP_403_FORBIDDEN,
-                "csrf_failed",
-                "No pudimos verificar la solicitud. Recarga la página e inténtalo de nuevo.",
-            )
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in settings.CORS_ORIGINS:
+        raise api_error(status.HTTP_403_FORBIDDEN, "origin_not_allowed", "Origen no permitido.")
+    if request.method in UNSAFE_METHODS and not csrf_token_matches(
+        token, request.headers.get("x-csrf-token")
+    ):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN,
+            "csrf_failed",
+            "No pudimos verificar la solicitud. Recarga la página e inténtalo de nuevo.",
+        )
     user = db.get(User, session.user_id)
     if user is None:
         raise unauthenticated()
@@ -136,6 +138,10 @@ def get_auth(request: Request, db: DbSession) -> AuthContext:
     if cookie_token:
         return _from_cookie(db, request, cookie_token)
     raise unauthenticated()
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 CurrentAuth = Annotated[AuthContext, Depends(get_auth)]

@@ -9,6 +9,7 @@ from app.channels.whatsapp.base import (
     MAX_MEDIA_BYTES,
     Button,
     ButtonsSend,
+    LinkButton,
     ListRowOut,
     ListSend,
     MediaTooLargeError,
@@ -83,6 +84,27 @@ def test_template_with_named_parameters_and_button_payloads() -> None:
         "parameters": [{"type": "payload", "payload": "v1:paid:L1"}],
     }
     assert second_button["index"] == "1"
+
+
+def test_the_link_button_goes_after_the_quick_replies() -> None:
+    live, seen = channel(accepted)
+    live.send(
+        "+18095550101",
+        TemplateSend(
+            name="bienvenida_tu",
+            language="es",
+            params={"nombre": "María"},
+            buttons=(Button("v1:menu:L1", "Ver opciones"),),
+            link_button=LinkButton("Ver mi cuenta", "https://mi.example.com/i/", "TOKEN"),
+        ),
+    )
+    components = json.loads(seen[0].content)["template"]["components"]
+    assert components[-1] == {
+        "type": "button",
+        "sub_type": "url",
+        "index": "1",
+        "parameters": [{"type": "text", "text": "TOKEN"}],  # only the end of the approved URL
+    }
 
 
 def test_template_with_a_document_header() -> None:

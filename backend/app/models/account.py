@@ -16,7 +16,7 @@ from app.models.base import (
     scoped_fk,
     str_enum,
 )
-from app.models.enums import AuthMethod, ClientType, DevicePlatform, UserRole
+from app.models.enums import AuthMethod, ClientType, DevicePlatform, NoticeChannel, UserRole
 
 E164_CHECK = r"~ '^\+[1-9][0-9]{7,14}$'"
 
@@ -35,6 +35,12 @@ class Organization(IdMixin, TimestampMixin, Base):
         String(64), default="America/Santo_Domingo", server_default="America/Santo_Domingo"
     )
     currency: Mapped[str] = mapped_column(String(3), default="DOP", server_default="DOP")
+    # Assisted by default: it works from day one, without Meta's approval.
+    notice_channel: Mapped[NoticeChannel] = mapped_column(
+        str_enum(NoticeChannel, "notice_channel"),
+        default=NoticeChannel.ASSISTED,
+        server_default=NoticeChannel.ASSISTED.value,
+    )
     # Next receipt number; taken with SELECT ... FOR UPDATE when a receipt is issued.
     next_receipt_number: Mapped[int] = mapped_column(default=1, server_default=text("1"))
 

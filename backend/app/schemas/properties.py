@@ -210,6 +210,7 @@ class InboxItemOut(ApiModel):
     payment_id: uuid.UUID | None
     payment_promise_id: uuid.UUID | None
     issue_id: uuid.UUID | None
+    message_id: uuid.UUID | None
     type: InboxItemType
     summary: str
     priority: int
