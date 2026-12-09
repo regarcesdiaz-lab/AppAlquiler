@@ -5,12 +5,17 @@ and goes through the same function as the real webhook (parser → queue → ide
 Delivery statuses come back through the same status updater: "delivered" on the next refresh,
 "read" while that chat is open.
 
+It also stands in for the owner's screens of assisted mode until the app has them: choose how an
+organization sends its notices, see the ones that are ready (text, wa.me link, mark as sent), ask
+for a reminder and open the tenant's portal or its QR.
+
 No authentication: it lists every test tenant and owner in the local database. It is only
 mounted when APP_ENV is not production and MESSAGING_MODE=simulator.
 """
 
 import datetime as dt
 import json
+import uuid
 from pathlib import Path
 from typing import Any, Literal
 
@@ -36,9 +41,11 @@ from app.models import (
     User,
     WhatsAppConversation,
 )
-from app.models.enums import MessageDirection, MessageStatus
+from app.models.enums import MessageDirection, MessageStatus, NoticeChannel
+from app.services import messaging, portal, reminders
 from app.services.inbound import find_candidates, handle_webhook_payload, is_opted_out
 from app.services.messaging import SESSION_WINDOW, apartment_label, latest_consent
+from app.services.notices import list_notices
 
 router = APIRouter(prefix="/dev/whatsapp", include_in_schema=False)
 PAGE = Path(__file__).resolve().parent / "static" / "simulator.html"
@@ -241,6 +248,22 @@ def chat(phone: str, db: DbSession, viewing: bool = False) -> dict[str, Any]:
         leases.append(
             {
                 "org": candidate.org.name,
+                "org_id": str(candidate.org.id),
+                "channel": messaging.notice_channel(candidate.org).value,
+                "lease_id": str(candidate.lease.id),
+                "notices": [
+                    {
+                        "message_id": str(view.message.id),
+                        "kind": view.message.kind,
+                        "reason": view.reason,
+                        "can_send": view.can_send,
+                        "warning": view.warning,
+                        "text": view.text,
+                        "whatsapp_url": view.whatsapp_url,
+                    }
+                    for view in list_notices(db, candidate.org.id)
+                    if view.message.lease_id == candidate.lease.id
+                ],
                 "unit": apartment_label(candidate.unit, candidate.building)
                 if candidate.unit
                 else "",
@@ -262,6 +285,7 @@ def chat(phone: str, db: DbSession, viewing: bool = False) -> dict[str, Any]:
         ).all()
         if m.scheduled_for
     ]
+    db.commit()  # a ready notice may have made the tenant's link
     return {
         "phone": phone,
         "entries": entries,
@@ -328,3 +352,68 @@ def fail_last(phone: str, db: DbSession) -> dict[str, Any]:
 def clear_chat(phone: str) -> dict[str, bool]:
     get_simulator().clear(_phone(phone))
     return {"cleared": True}
+
+
+# -- assisted mode and the tenant's portal -----------------------------------------------------
+
+
+class ChannelIn(BaseModel):
+    channel: NoticeChannel
+
+
+def _lease(db: DbSession, lease_id: uuid.UUID) -> Lease:
+    lease = db.get(Lease, lease_id)
+    if lease is None or not lease.is_active:
+        raise HTTPException(404, "No hay un contrato activo con ese id")
+    return lease
+
+
+def _owner_id(db: DbSession, org_id: uuid.UUID) -> uuid.UUID:
+    owner_id = db.scalar(select(User.id).where(User.organization_id == org_id).limit(1))
+    if owner_id is None:
+        raise HTTPException(409, "Esa organización no tiene propietario")
+    return owner_id
+
+
+@router.put("/api/organizations/{org_id}/channel")
+def set_channel(org_id: uuid.UUID, data: ChannelIn, db: DbSession) -> dict[str, str]:
+    org = db.get(Organization, org_id)
+    if org is None:
+        raise HTTPException(404, "No existe esa organización")
+    org.notice_channel = data.channel
+    db.commit()
+    return {"channel": org.notice_channel.value}
+
+
+@router.post("/api/leases/{lease_id}/reminder")
+def remind(lease_id: uuid.UUID, db: DbSession) -> dict[str, str]:
+    lease = _lease(db, lease_id)
+    org = db.get(Organization, lease.organization_id)
+    assert org is not None
+    try:
+        message = reminders.send_reminder_now(db, lease, org, _owner_id(db, org.id))
+    except reminders.NothingToRemindError:
+        raise HTTPException(409, "Este inquilino no debe nada ahora mismo.") from None
+    except reminders.ReminderBlockedError as blocked:
+        db.rollback()
+        raise HTTPException(409, blocked.message()) from None
+    db.commit()
+    return {"status": message.status.value}
+
+
+@router.post("/api/notices/{message_id}/sent")
+def notice_sent(message_id: uuid.UUID, db: DbSession) -> dict[str, str]:
+    message = db.get(Message, message_id)
+    if message is None or message.status != MessageStatus.READY or message.lease_id is None:
+        raise HTTPException(409, "Ese aviso ya no está en la lista")
+    to = messaging.recipient_for_lease(db, _lease(db, message.lease_id))
+    messaging.mark_notice_sent(db, message, to, _owner_id(db, message.organization_id))
+    db.commit()
+    return {"status": message.status.value}
+
+
+@router.get("/api/leases/{lease_id}/portal")
+def portal_link(lease_id: uuid.UUID, db: DbSession) -> dict[str, str]:
+    url = portal.url_for(portal.ensure_link(db, _lease(db, lease_id)))
+    db.commit()
+    return {"url": url, "qr_png": portal.qr_png_data_uri(url)}

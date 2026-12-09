@@ -15,10 +15,12 @@ from app.core.timezone import local_today, utc_now
 from app.domain.ledger import ZERO
 from app.domain.periods import period_of
 from app.domain.status import HomeRow, TenantState, TenantStatus, sort_by_urgency
-from app.models import Building, InboxItem, Lease, Organization, Tenant, Unit
-from app.models.enums import InboxItemStatus
+from app.models import Building, InboxItem, Lease, Message, Organization, Tenant, Unit
+from app.models.enums import ActorType, InboxItemStatus, InboxItemType
 from app.schemas.properties import InboxItemOut
 from app.services.lease_state import load_lease_states
+from app.services.messaging import cancel_notice
+from app.services.notices import count_notices
 from app.services.timeline import record_event
 
 router = APIRouter(tags=["home"], responses=COMMON_RESPONSES)
@@ -55,6 +57,8 @@ class HomeOut(BaseModel):
     expected: Decimal
     collected: Decimal
     counts: StateCounts
+    # "Avisos de hoy (N)": GET /v1/notices has them; they are not in ``inbox``.
+    notices_today: int
     inbox: list[InboxItemOut]
     rows: list[HomeRowOut]
 
@@ -130,7 +134,11 @@ def get_home(
 
     inbox = db.scalars(
         select(InboxItem)
-        .where(InboxItem.organization_id == org.id, InboxItem.status == InboxItemStatus.OPEN)
+        .where(
+            InboxItem.organization_id == org.id,
+            InboxItem.status == InboxItemStatus.OPEN,
+            InboxItem.type != InboxItemType.NOTICE_READY,
+        )
         .order_by(InboxItem.priority, InboxItem.created_at)
     ).all()
     return HomeOut(
@@ -138,6 +146,7 @@ def get_home(
         expected=expected,
         collected=collected,
         counts=counts,
+        notices_today=count_notices(db, org.id),
         inbox=[InboxItemOut.model_validate(i) for i in inbox],
         rows=[r.item for r in sort_by_urgency(rows) if keep(r.item)],
     )
@@ -162,11 +171,28 @@ def resolve_inbox_item(
     item = get_owned(db, InboxItem, inbox_item_id, auth.org_id, for_update=True)
     if item.status != InboxItemStatus.OPEN:
         raise conflict("inbox_item_closed", "Este pendiente ya estaba cerrado.")
-    now = utc_now()
-    item.status = data.status
-    item.resolved_at = now
-    db.flush()
     lease = db.get(Lease, item.lease_id) if item.lease_id else None
+    if item.type == InboxItemType.NOTICE_READY:
+        # "Quitar de la lista". Saying it was sent is another action, with its own evidence.
+        if data.status != InboxItemStatus.DISMISSED:
+            raise conflict(
+                "use_mark_sent", "Si ya lo enviaste, usa “Marcar como enviado” en el aviso."
+            )
+        message = db.get(Message, item.message_id)
+        assert message is not None
+        cancel_notice(
+            db,
+            message,
+            lease,
+            "removed_by_owner",
+            actor=ActorType.OWNER,
+            user_id=auth.user.id,
+        )
+        db.commit()
+        return InboxItemOut.model_validate(item)
+    item.status = data.status
+    item.resolved_at = utc_now()
+    db.flush()
     record_event(
         db,
         auth.org_id,

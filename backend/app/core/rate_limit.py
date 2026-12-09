@@ -29,6 +29,10 @@ MAGIC_LINK_PER_EMAIL = Limit("magic-email", 3, 60 * 60)
 MAGIC_LINK_PER_IP = Limit("magic-ip", 10, 60 * 60)
 REGISTER_PER_IP = Limit("register-ip", 10, 60 * 60)
 REFRESH_PER_IP = Limit("refresh-ip", 60, 60)
+# Tenant portal. Phones share IPs (carrier NAT), so only links that don't work count per IP.
+PORTAL_FAILURES_PER_IP = Limit("portal-ip", 20, 15 * 60)
+PORTAL_RECEIPTS_PER_LINK = Limit("portal-receipts", 10, 60 * 60)
+PORTAL_WRITES_PER_LINK = Limit("portal-writes", 20, 60 * 60)
 
 
 class RateLimitExceededError(Exception):

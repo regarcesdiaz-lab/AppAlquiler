@@ -124,6 +124,7 @@ def test_create_lease_records_consent_events_and_deposit_warning(
         "message.queued",
         "message.scheduled",
         "message.sent",
+        "portal.link_created",  # the welcome has the button to the tenant's page
     }
 
     again = client.post("/v1/leases", headers=owner.headers, json=lease_payload(unit["id"]))

@@ -3,7 +3,19 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
 from app.api import dev_simulator, health, webhooks
-from app.api.v1 import account, auth, home, imports, leases, payments, properties, settings
+from app.api.middleware import BodySizeLimitMiddleware, PortalHeadersMiddleware
+from app.api.v1 import (
+    account,
+    auth,
+    home,
+    imports,
+    leases,
+    notices,
+    payments,
+    portal,
+    properties,
+    settings,
+)
 from app.core.config import get_settings
 
 API_PREFIX = "/v1"
@@ -19,13 +31,16 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if docs else None,
         openapi_url="/openapi.json" if docs else None,
     )
-    # Only the web panel's origin may call the API from a browser, with credentials (cookie).
+    app.add_middleware(BodySizeLimitMiddleware)
+    app.add_middleware(PortalHeadersMiddleware)
+    # Browsers: the web panel (with its session cookie) and the tenant portal, which sends its
+    # link's token and no cookies. deps.py refuses the owner's cookie from any other origin.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=config.CORS_ORIGINS,
+        allow_origins=[*config.CORS_ORIGINS, config.portal_origin],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
+        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Portal-Token"],
         max_age=600,
     )
     app.include_router(health.router)
@@ -35,7 +50,18 @@ def create_app() -> FastAPI:
         app.include_router(dev_simulator.router)
 
     v1 = APIRouter(prefix=API_PREFIX)
-    for module in (auth, account, settings, properties, leases, imports, home, payments):
+    for module in (
+        auth,
+        account,
+        settings,
+        properties,
+        leases,
+        imports,
+        home,
+        notices,
+        payments,
+        portal,
+    ):
         v1.include_router(module.router)
     app.include_router(v1)
     return app

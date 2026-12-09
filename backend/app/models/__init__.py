@@ -11,7 +11,7 @@ from app.models.account import (
     UserSession,
 )
 from app.models.activity import Document, InboxItem, Issue, TimelineEvent
-from app.models.leasing import ConsentRecord, Lease, RuleSet
+from app.models.leasing import ConsentRecord, Lease, PortalLink, RuleSet
 from app.models.messaging import (
     AssistantProfile,
     Message,
@@ -38,6 +38,7 @@ __all__ = [
     "Organization",
     "Payment",
     "PaymentPromise",
+    "PortalLink",
     "Receipt",
     "RefreshToken",
     "RuleSet",

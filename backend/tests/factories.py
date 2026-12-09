@@ -19,7 +19,7 @@ from app.models import (
     Unit,
     User,
 )
-from app.models.enums import ActorType, LedgerEntryType, PaymentSource
+from app.models.enums import ActorType, LedgerEntryType, NoticeChannel, PaymentSource
 
 _counter = itertools.count(1)
 
@@ -34,8 +34,13 @@ def add[T](db: Session, obj: T) -> T:
     return obj
 
 
-def make_org(db: Session, name: str = "Organización de prueba") -> Organization:
-    return add(db, Organization(name=f"{name} {_next()}"))
+def make_org(
+    db: Session,
+    name: str = "Organización de prueba",
+    notice_channel: NoticeChannel = NoticeChannel.AUTOMATIC,
+) -> Organization:
+    """Automatic notices unless the test is about assisted mode (the real default)."""
+    return add(db, Organization(name=f"{name} {_next()}", notice_channel=notice_channel))
 
 
 def make_user(db: Session, org: Organization, **kwargs: Any) -> User:

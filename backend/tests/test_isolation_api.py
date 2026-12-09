@@ -4,6 +4,9 @@ Organization A is signed in; organization B has a full portfolio. Every endpoint
 id must answer 404 for B's rows, lists must not show them, and A's writes on its own
 "singleton" resources (settings, organization) must leave B untouched.
 
+The tenant's portal has no session and no ids: its routes are checked with every kind of token
+that must not open them (PORTAL_ROUTES), and the guard refuses a portal route with an id.
+
 The guard test walks every route the app really serves and fails when one is neither in the
 matrix below nor declared public, so no endpoint skips this check.
 """
@@ -16,13 +19,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.main import create_app
-from app.models import AssistantProfile, DeviceToken, Organization
-from app.models.enums import AssistantTone, DevicePlatform
+from app.models import AssistantProfile, DeviceToken, Lease, Message, Organization
+from app.models.enums import AssistantTone, DevicePlatform, MessageStatus, NoticeChannel
+from app.services import messaging, portal
+from app.services.messaging import send_welcome
 from tests.api_utils import Owner, Portfolio, make_owner, make_portfolio
 from tests.factories import add
 from tests.route_inventory import app_routes
+from tests.whatsapp_utils import JPEG_BYTES
 
 B_DEVICE = "ExponentPushToken[orgB]"
+
+# A multipart body instead of JSON.
+RECEIPT_FORM = {"form": {"amount": "1.00", "paid_on": "2026-01-01"}}
 
 # Routes that take an id of another organization's row → 404. "{x}" placeholders are filled
 # from organization B's portfolio.
@@ -42,6 +51,12 @@ ID_ROUTES: list[tuple[str, str, dict | None]] = [
     ("POST", "/v1/leases/{lease}/end", {"end_date": "2026-12-31"}),
     ("POST", "/v1/leases/{lease}/payments/cash", {"amount": "1.00", "paid_on": "2026-01-01"}),
     ("POST", "/v1/leases/{lease}/reminders", None),
+    ("GET", "/v1/leases/{lease}/portal-link", None),
+    ("POST", "/v1/leases/{lease}/portal-link/regenerate", None),
+    ("POST", "/v1/leases/{lease}/portal-link/revoke", None),
+    ("POST", "/v1/leases/{lease}/receipts", RECEIPT_FORM),
+    ("POST", "/v1/leases/{lease}/opt-out", None),
+    ("POST", "/v1/notices/{notice}/sent", None),
     ("POST", "/v1/payments/{payment}/confirm", None),
     ("POST", "/v1/payments/{payment}/reject", {"reason": "x"}),
     ("POST", "/v1/inbox/{inbox_item}/resolve", {"status": "resolved"}),
@@ -76,6 +91,7 @@ LIST_ROUTES = [
     "/v1/leases",
     "/v1/payments",
     "/v1/home",
+    "/v1/notices",
     "/v1/settings/bank-accounts?include_inactive=true",
 ]
 
@@ -92,6 +108,8 @@ SELF_ROUTES = {
     ("GET", "/v1/settings/rule-set"),
     ("PUT", "/v1/settings/rule-set"),
     ("GET", "/v1/settings/assistant"),
+    ("GET", "/v1/settings/notices"),
+    ("PUT", "/v1/settings/notices"),
     ("PUT", "/v1/settings/assistant"),
     ("POST", "/v1/settings/bank-accounts"),
     ("POST", "/v1/buildings"),
@@ -100,6 +118,16 @@ SELF_ROUTES = {
     ("POST", "/v1/imports"),
     ("GET", "/v1/payments/export.xlsx"),
 }
+
+# The tenant's portal: the lease comes only from the link's token (X-Portal-Token).
+PORTAL_PREFIX = "/v1/portal"
+PORTAL_ROUTES: list[tuple[str, str, dict | None]] = [
+    ("GET", "/v1/portal", None),
+    ("POST", "/v1/portal/receipts", {"form": {}}),
+    ("POST", "/v1/portal/other-date", {"date": "2026-12-31"}),
+    ("POST", "/v1/portal/messages", {"text": "Hola"}),
+    ("POST", "/v1/portal/notices", {"state": "off"}),
+]
 
 # Not scoped to an organization on purpose. Each group says why.
 PUBLIC_PREFIXES = (
@@ -124,6 +152,10 @@ PUBLIC_ROUTES = {
     ("POST", "/dev/whatsapp/api/chats/{phone}/fail-last"),
     ("POST", "/dev/whatsapp/api/messages"),
     ("POST", "/dev/whatsapp/api/media"),
+    ("PUT", "/dev/whatsapp/api/organizations/{org_id}/channel"),
+    ("POST", "/dev/whatsapp/api/leases/{lease_id}/reminder"),
+    ("GET", "/dev/whatsapp/api/leases/{lease_id}/portal"),
+    ("POST", "/dev/whatsapp/api/notices/{message_id}/sent"),
 }
 
 
@@ -146,7 +178,29 @@ def orgs(db_session: Session) -> tuple[Owner, Owner, Portfolio, Portfolio]:
         db_session,
         AssistantProfile(organization_id=b.org.id, display_name="Bot B", tone=AssistantTone.FORMAL),
     )
+    for portfolio in (pa, pb):
+        portfolio.notice = make_ready_notice(db_session, portfolio.lease)
     return a, b, pa, pb
+
+
+def make_ready_notice(db: Session, lease: Lease) -> Message:
+    org = db.get(Organization, lease.organization_id)
+    org.notice_channel = NoticeChannel.ASSISTED
+    message = send_welcome(db, lease)
+    assert message is not None
+    if message.status != MessageStatus.READY:  # the suite may run outside contact hours
+        message.scheduled_for = None
+        messaging._make_ready(
+            db, message, messaging.recipient_for_lease(db, lease), messaging.utc_now()
+        )
+    return message
+
+
+def _request(client: TestClient, method: str, path: str, headers: dict, body: dict | None):
+    if body is not None and "form" in body:
+        files = {"file": ("recibo.jpg", JPEG_BYTES, "image/jpeg")}
+        return client.request(method, path, headers=headers, data=body["form"], files=files)
+    return client.request(method, path, headers=headers, json=body)
 
 
 def _ids(p: Portfolio) -> dict[str, str]:
@@ -159,6 +213,7 @@ def _ids(p: Portfolio) -> dict[str, str]:
         "payment": str(p.payment.id),
         "inbox_item": str(p.inbox_item.id),
         "bank_account": str(p.bank_account.id),
+        "notice": str(p.notice.id),
         "device": B_DEVICE,
     }
 
@@ -176,7 +231,7 @@ def test_other_organizations_rows_are_404(
     client: TestClient, orgs, method: str, path: str, body: dict | None
 ) -> None:
     a, _, _, pb = orgs
-    response = client.request(method, _fill(path, _ids(pb)), headers=a.headers, json=body)
+    response = _request(client, method, _fill(path, _ids(pb)), a.headers, body)
     assert response.status_code == 404, response.text
     assert response.json()["detail"]["code"] == "not_found"
 
@@ -226,16 +281,52 @@ def test_singleton_writes_leave_the_other_organization_untouched(
         ("PUT", "/v1/settings/assistant", {"display_name": "Bot A", "tone": "cordial"}),
         ("PUT", "/v1/settings/rule-set", {"template": "strict"}),
         ("PATCH", "/v1/me", {"full_name": "Dueña A"}),
+        ("PUT", "/v1/settings/notices", {"channel": "automatic"}),
     ]:
         assert client.request(method, path, headers=a.headers, json=body).status_code == 200
     db_session.expire_all()
-    assert db_session.get(Organization, b.org.id).name == b_name
+    org_b = db_session.get(Organization, b.org.id)
+    assert org_b.name == b_name and org_b.notice_channel == NoticeChannel.ASSISTED
     assistant_b = db_session.query(AssistantProfile).filter_by(organization_id=b.org.id).one()
     assert assistant_b.display_name == "Bot B"
     assert client.get("/v1/settings/rule-set", headers=b.headers).json()["template"] == "standard"
     assert client.get("/v1/me", headers=b.headers).json()["full_name"] != "Dueña A"
     # Same tenant phone in both organizations is allowed (unique per organization only).
     assert client.get("/v1/home", headers=b.headers).json()["counts"]["pending_confirmation"] == 1
+
+
+# -- the tenant's portal -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("method", "path", "body"), PORTAL_ROUTES, ids=lambda x: str(x))
+def test_only_a_working_portal_link_opens_the_portal(
+    client: TestClient, orgs, db_session: Session, method: str, path: str, body: dict | None
+) -> None:
+    a, _, pa, _ = orgs
+    old = portal.token_for(portal.ensure_link(db_session, pa.lease))
+    portal.regenerate(db_session, pa.lease, "test")
+    attempts = [
+        {},
+        {"X-Portal-Token": ""},
+        {"X-Portal-Token": "A" * 43},  # made up
+        {"X-Portal-Token": old},  # replaced
+        {"X-Portal-Token": str(pa.lease.id)},
+        a.headers,  # the owner's session is not a portal link
+        {"X-Portal-Token": a.headers["Authorization"].removeprefix("Bearer ")},
+    ]
+    answers = [_request(client, method, path, headers, body) for headers in attempts]
+    assert {r.status_code for r in answers} == {404}
+    # The same answer for every reason: nothing to learn from it.
+    assert len({r.text for r in answers}) == 1
+    assert answers[0].json()["detail"]["code"] == "link_not_valid"
+
+
+def test_the_portal_link_opens_nothing_else(client: TestClient, orgs, db_session: Session) -> None:
+    _, _, pa, _ = orgs
+    token = portal.token_for(portal.ensure_link(db_session, pa.lease))
+    for headers in ({"X-Portal-Token": token}, {"Authorization": f"Bearer {token}"}):
+        for path in ("/v1/home", "/v1/leases", f"/v1/leases/{pa.lease.id}", "/v1/notices"):
+            assert client.get(path, headers=headers).status_code == 401
 
 
 def _template(path: str) -> str:
@@ -247,6 +338,7 @@ def _covered() -> set[tuple[str, str]]:
     covered |= {(m, _template(p)) for m, p, _ in CROSS_CREATE}
     covered |= {("GET", _template(p)) for p in LIST_ROUTES}
     covered |= {(m, _template(p)) for m, p in SELF_ROUTES}
+    covered |= {(m, _template(p)) for m, p, _ in PORTAL_ROUTES}
     return covered
 
 
@@ -269,6 +361,13 @@ def uncovered_routes(app: FastAPI) -> list[str]:
 def test_every_route_is_covered_by_the_isolation_tests() -> None:
     missing = uncovered_routes(create_app())
     assert missing == [], f"Add these routes to tests/test_isolation_api.py: {missing}"
+
+
+def test_portal_routes_take_no_ids() -> None:
+    # The lease comes only from the token: a portal route with an id could mix tenants up.
+    portal_routes = [p for _, p in app_routes(create_app()) if p.startswith(PORTAL_PREFIX)]
+    assert len(portal_routes) == len(PORTAL_ROUTES)
+    assert [p for p in portal_routes if "{" in p] == []
 
 
 def test_the_route_inventory_sees_the_real_routes() -> None:

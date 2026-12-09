@@ -116,8 +116,8 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
             name="confirmed_by_a_user",
         ),
         CheckConstraint(
-            "source <> 'whatsapp_receipt' OR file_key IS NOT NULL",
-            name="whatsapp_receipt_has_file",
+            "source NOT IN ('whatsapp_receipt', 'owner_upload') OR file_key IS NOT NULL",
+            name="receipt_source_has_file",
         ),
         # Home screen: payments waiting for the owner's confirmation.
         Index(

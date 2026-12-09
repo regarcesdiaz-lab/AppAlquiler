@@ -23,6 +23,7 @@ from app.schemas.properties import (
     UnitOut,
     UnitUpdate,
 )
+from app.services import portal
 from app.services.timeline import record_event
 
 router = APIRouter(tags=["properties"], responses=COMMON_RESPONSES)
@@ -335,7 +336,8 @@ def update_tenant(
     changes = data.model_dump(exclude_unset=True)
     if changes.get("full_name") is not None:
         tenant.full_name = changes["full_name"]
-    if changes.get("phone") is not None:
+    phone_changed = changes.get("phone") is not None and changes["phone"] != tenant.phone
+    if phone_changed:
         tenant.phone = changes["phone"]
     if "email" in changes:
         tenant.email = changes["email"]
@@ -344,6 +346,8 @@ def update_tenant(
     except IntegrityError:
         db.rollback()
         raise _tenant_conflict() from None
+    if phone_changed:
+        portal.phone_changed(db, tenant, auth.user.id)
     record_event(
         db,
         auth.org_id,

@@ -1,5 +1,7 @@
 """Templates and session messages live in TOML files and are validated before anything is sent."""
 
+import json
+import re
 import tomllib
 from pathlib import Path
 
@@ -7,13 +9,16 @@ import pytest
 from pydantic import ValidationError
 
 from app.channels.whatsapp.templates import (
+    LINK_VARIABLE,
     MESSAGES_FILE,
     TEMPLATES_FILE,
     TemplateError,
     catalog,
     load_catalog,
     render,
+    variables_in,
 )
+from app.domain.messaging_rules import BUSINESS_INITIATED
 
 EXPECTED_TEMPLATES = {
     "bienvenida",
@@ -49,7 +54,16 @@ def test_export_is_ready_for_meta() -> None:
         "propietario",
         "apartamento",
     ]
-    assert welcome["components"][2]["buttons"] == [{"type": "QUICK_REPLY", "text": "Ver opciones"}]
+    assert welcome["components"][2]["buttons"] == [
+        {"type": "QUICK_REPLY", "text": "Ver opciones"},
+        {
+            "type": "URL",
+            "text": "Ver mi cuenta",
+            "url": "http://localhost:8081/i/{{1}}",
+            "example": ["http://localhost:8081/i/EJEMPLO"],
+        },
+    ]
+    assert "asistido" not in str(by_name)  # assisted texts are ours, not Meta's
     receipt = by_name["recibo_enviado_usted"]
     assert receipt["components"][0]["format"] == "DOCUMENT"
     assert catalog().export_for_meta("es_MX")[0]["language"] == "es_MX"
@@ -87,12 +101,13 @@ def write_variant(tmp_path: Path, mutate) -> Path:
     mutate(data)
     lines = [f'language = "{data["language"]}"', f'category = "{data["category"]}"', "[footer]"]
     lines += [f'{k} = "{v}"' for k, v in data["footer"].items()]
+    lines.append("[assisted_footer]")
+    lines += [f"{k} = {json.dumps(v)}" for k, v in data["assisted_footer"].items()]
     for key, template in data["templates"].items():
         lines.append(f"[templates.{key}]")
         for field, value in template.items():
             if isinstance(value, str):
-                escaped = value.replace('"', '\\"')
-                lines.append(f'{field} = "{escaped}"')
+                lines.append(f"{field} = {json.dumps(value)}")
             elif isinstance(value, bool):
                 lines.append(f"{field} = {'true' if value else 'false'}")
             elif isinstance(value, list):
@@ -141,6 +156,19 @@ def write_variant(tmp_path: Path, mutate) -> Path:
         lambda d: d["templates"]["baja_confirmada"]["example"].pop("propietario"),
         # footer too long
         lambda d: d["footer"].update(tu="x" * 61),
+        # link button before a quick reply
+        lambda d: d["templates"]["bienvenida"]["buttons"].reverse(),
+        # a notice without its text for assisted mode
+        lambda d: d["templates"]["aviso_firme"].pop("tu_asistido"),
+        # an assisted text without the tenant's link
+        lambda d: d["templates"]["aviso_firme"].update(
+            tu_asistido=d["templates"]["aviso_firme"]["tu"].replace("por aquí", "hoy")
+        ),
+        # assisted texts that only work with the central number
+        lambda d: d["templates"]["bienvenida"].update(
+            tu_asistido=d["templates"]["bienvenida"]["tu_asistido"] + " Escribe MENÚ."
+        ),
+        lambda d: d["assisted_footer"].update(usted="Responda BAJA si no desea avisos."),
         # template name Meta would reject
         lambda d: d["templates"].update({"Aviso-Nuevo": d["templates"]["baja_confirmada"]}),
     ],
@@ -154,6 +182,11 @@ def write_variant(tmp_path: Path, mutate) -> Path:
         "missing-tone",
         "missing-example",
         "long-footer",
+        "link-button-first",
+        "missing-assisted-text",
+        "assisted-text-without-link",
+        "assisted-text-with-menu",
+        "assisted-footer-with-baja",
         "bad-name",
     ],
 )
@@ -165,3 +198,48 @@ def test_validator_rejects_what_meta_would_reject(tmp_path: Path, mutate) -> Non
 
 def test_unchanged_files_round_trip_through_the_validator(tmp_path: Path) -> None:
     load_catalog(write_variant(tmp_path, lambda d: None), MESSAGES_FILE)
+
+
+# -- assisted mode -----------------------------------------------------------------------------
+
+ASSISTED = [
+    (key, tone)
+    for key, definition in catalog().templates.items()
+    if definition.assisted_body("tu")
+    for tone in ("tu", "usted")
+]
+
+
+def test_every_notice_the_business_starts_has_its_assisted_text() -> None:
+    keys = {key for key, _ in ASSISTED}
+    assert keys == {k for k, d in catalog().templates.items() if d.kind in BUSINESS_INITIATED}
+    assert keys == {"bienvenida", "aviso_amable", "aviso_dia_pago", "aviso_firme", "recibo_enviado"}
+
+
+@pytest.mark.parametrize(("key", "tone"), ASSISTED)
+def test_assisted_texts_never_ask_to_answer_the_central_number(key: str, tone) -> None:
+    definition = catalog().template(key)
+    text = catalog().render_assisted(key, tone, definition.example, "https://mi.test/i/TOKEN")
+    # The tenant would answer to the owner's number: MENÚ or BAJA there do nothing.
+    assert not re.search(r"\b(menú|menu|baja|alta)\b", text, re.IGNORECASE)
+    assert not re.search(r"\b(responde|responda)\b", text, re.IGNORECASE)
+    assert "por este número" not in text and "por aquí" not in text
+    assert "https://mi.test/i/TOKEN" in text
+    assert "Dejar de recibir avisos" in text
+    assert "{{" not in text
+
+
+@pytest.mark.parametrize(("key", "tone"), ASSISTED)
+def test_assisted_texts_say_the_same_as_their_template(key: str, tone) -> None:
+    definition = catalog().template(key)
+    assisted = definition.assisted_body(tone)
+    assert set(variables_in(assisted)) == {*definition.variables, LINK_VARIABLE}
+    # Same greeting and same tone as the template approved by Meta.
+    assert assisted.split("{{")[0] == definition.body(tone).split("{{")[0]
+
+
+def test_texts_never_guess_the_assistants_gender() -> None:
+    # The owner chooses the name: "Soy Lucía, asistente de", never "el" or "la asistente".
+    for definition in catalog().templates.values():
+        for text in (definition.tu, definition.usted, definition.tu_asistido or ""):
+            assert not re.search(r"\b(el|la) asistente\b", text)

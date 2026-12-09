@@ -96,8 +96,9 @@ class InboxItem(OrgScopedMixin, TimestampMixin, Base):
         scoped_fk("payment_id", "payments"),
         scoped_fk("payment_promise_id", "payment_promises"),
         scoped_fk("issue_id", "issues"),
+        scoped_fk("message_id", "messages"),
         CheckConstraint(
-            "num_nonnulls(payment_id, payment_promise_id, issue_id) <= 1",
+            "num_nonnulls(payment_id, payment_promise_id, issue_id, message_id) <= 1",
             name="at_most_one_related_entity",
         ),
         CheckConstraint("priority BETWEEN 1 AND 5", name="priority_range"),
@@ -131,12 +132,20 @@ class InboxItem(OrgScopedMixin, TimestampMixin, Base):
             unique=True,
             postgresql_where=text("status = 'open' AND issue_id IS NOT NULL"),
         ),
+        Index(
+            "uq_inbox_items_open_message",
+            "message_id",
+            unique=True,
+            postgresql_where=text("status = 'open' AND message_id IS NOT NULL"),
+        ),
     )
 
     lease_id: Mapped[uuid.UUID | None]
     payment_id: Mapped[uuid.UUID | None]
     payment_promise_id: Mapped[uuid.UUID | None]
     issue_id: Mapped[uuid.UUID | None]
+    # The assisted notice to send, or the last receipt that arrived.
+    message_id: Mapped[uuid.UUID | None]
     type: Mapped[InboxItemType] = mapped_column(str_enum(InboxItemType, "inbox_item_type"))
     # Short description shown on the card, in Spanish.
     summary: Mapped[str] = mapped_column(String(500))

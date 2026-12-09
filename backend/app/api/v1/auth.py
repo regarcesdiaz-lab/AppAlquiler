@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import CurrentAuth, DbSession
+from app.api.deps import CurrentAuth, DbSession, client_ip
 from app.api.errors import ErrorResponse, api_error, too_many_attempts, unauthenticated
 from app.api.v1.presenters import organization_out, user_out
 from app.channels.email import EmailSender, get_email_sender
@@ -52,10 +52,6 @@ AUTH_ERRORS: dict[int | str, dict] = {
     401: {"model": ErrorResponse},
     429: {"model": ErrorResponse, "description": "Too many attempts"},
 }
-
-
-def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
 
 
 def _guard(limiter: RateLimiter, *checks: tuple) -> None:
@@ -104,7 +100,7 @@ def _signed_in(
 def register(
     data: RegisterIn, request: Request, response: Response, db: DbSession, limiter: Limiter
 ) -> AuthOut:
-    _guard(limiter, ("hit", REGISTER_PER_IP, _client_ip(request)))
+    _guard(limiter, ("hit", REGISTER_PER_IP, client_ip(request)))
     if problem := password_problem(data.password, data.email):
         raise api_error(422, "weak_password", problem)
     if db.scalar(select(User.id).where(User.email == data.email)) is not None:
@@ -142,7 +138,7 @@ def register(
 def login(
     data: LoginIn, request: Request, response: Response, db: DbSession, limiter: Limiter
 ) -> AuthOut:
-    ip = _client_ip(request)
+    ip = client_ip(request)
     _guard(
         limiter,
         ("check", LOGIN_FAILURES_PER_EMAIL, data.email),
@@ -165,7 +161,7 @@ def login(
     "/refresh", response_model=AuthOut, operation_id="refreshTokens", responses=AUTH_ERRORS
 )
 def refresh(data: RefreshIn, request: Request, db: DbSession, limiter: Limiter) -> AuthOut:
-    _guard(limiter, ("hit", REFRESH_PER_IP, _client_ip(request)))
+    _guard(limiter, ("hit", REFRESH_PER_IP, client_ip(request)))
     try:
         user, tokens = auth_service.rotate_refresh_token(db, data.refresh_token, utc_now())
     except auth_service.InvalidRefreshTokenError:
@@ -195,7 +191,7 @@ def request_magic_link(
 ) -> MessageOut:
     _guard(
         limiter,
-        ("hit", MAGIC_LINK_PER_IP, _client_ip(request)),
+        ("hit", MAGIC_LINK_PER_IP, client_ip(request)),
         ("hit", MAGIC_LINK_PER_EMAIL, data.email),
     )
     user = db.scalar(select(User).where(User.email == data.email))

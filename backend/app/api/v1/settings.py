@@ -12,18 +12,23 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentAuth, DbSession, get_owned
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, conflict, not_found
+from app.core.config import get_settings
 from app.domain.rule_templates import PRESETS, RuleTemplate
-from app.models import AssistantProfile, BankAccount, RuleSet
+from app.models import AssistantProfile, BankAccount, Organization, RuleSet
+from app.models.enums import NoticeChannel
 from app.schemas.settings import (
     AssistantIn,
     AssistantOut,
     BankAccountIn,
     BankAccountOut,
     BankAccountUpdate,
+    NoticeSettingsIn,
+    NoticeSettingsOut,
     RuleSetOut,
     RuleSetUpdate,
     RuleSetValues,
 )
+from app.services.messaging import notice_channel
 from app.services.timeline import record_event
 
 router = APIRouter(prefix="/settings", tags=["settings"], responses=COMMON_RESPONSES)
@@ -245,3 +250,49 @@ def delete_bank_account(bank_account_id: uuid.UUID, auth: CurrentAuth, db: DbSes
     )
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _notices_out(org: Organization) -> NoticeSettingsOut:
+    return NoticeSettingsOut(
+        channel=notice_channel(org),
+        automatic_available=get_settings().automatic_notices_available,
+    )
+
+
+@router.get("/notices", response_model=NoticeSettingsOut, operation_id="getNoticeSettings")
+def get_notice_settings(auth: CurrentAuth, db: DbSession) -> NoticeSettingsOut:
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
+    return _notices_out(org)
+
+
+@router.put(
+    "/notices",
+    response_model=NoticeSettingsOut,
+    operation_id="updateNoticeSettings",
+    responses={409: {"model": ErrorResponse}},
+)
+def update_notice_settings(
+    data: NoticeSettingsIn, auth: CurrentAuth, db: DbSession
+) -> NoticeSettingsOut:
+    """Notices already prepared stay as they are; the next ones use the new channel."""
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
+    if data.channel == NoticeChannel.AUTOMATIC and not get_settings().automatic_notices_available:
+        raise conflict(
+            "automatic_not_available",
+            "El envío automático todavía no está disponible. "
+            "Por ahora envías los avisos desde tu WhatsApp.",
+        )
+    if org.notice_channel != data.channel:
+        record_event(
+            db,
+            org.id,
+            "settings.notice_channel_changed",
+            user_id=auth.user.id,
+            before=org.notice_channel.value,
+            after=data.channel.value,
+        )
+        org.notice_channel = data.channel
+    db.commit()
+    return _notices_out(org)

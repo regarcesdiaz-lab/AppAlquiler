@@ -21,6 +21,8 @@ Rules
   itself a reminder is allowed ("te escribimos ese día").
 * **Payment waiting for confirmation**: no collection reminder while the tenant has a reported
   payment the owner hasn't confirmed or rejected; the owner decides first.
+* **Receipt to review**: the same while a receipt waits for the owner, 3 business days at most
+  (app.services.receipt_review); a forgotten receipt doesn't stop the collection for good.
 """
 
 import datetime as dt
@@ -72,6 +74,7 @@ class BlockReason(StrEnum):
     WEEKLY_LIMIT = "weekly_limit"
     ACTIVE_PROMISE = "active_promise"
     PENDING_PAYMENT = "pending_payment"  # a reported payment waits for the owner
+    RECEIPT_TO_REVIEW = "receipt_to_review"  # a receipt the owner hasn't checked (3 days at most)
 
 
 # Reasons that only mean "not now": the message can wait for the next contact window.
@@ -126,6 +129,7 @@ class SendRequest:
     reminders_sent: Sequence[dt.datetime] = ()
     active_promise_date: dt.date | None = None
     has_pending_payment: bool = False
+    has_receipt_to_review: bool = False
 
 
 @dataclass(frozen=True)
@@ -211,6 +215,8 @@ def validate_send(
             reasons.append(BlockReason.ACTIVE_PROMISE)
         if request.has_pending_payment:
             reasons.append(BlockReason.PENDING_PAYMENT)
+        if request.has_receipt_to_review:
+            reasons.append(BlockReason.RECEIPT_TO_REVIEW)
 
     return SendDecision(tuple(reasons))
 

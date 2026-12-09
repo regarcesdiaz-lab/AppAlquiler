@@ -21,7 +21,7 @@ from app.services.messaging import SendBlockedError, lease_params, recipient_for
 
 REASON_TEXT = {
     BlockReason.NO_CONSENT: "no hay consentimiento vigente para escribirle",
-    BlockReason.CONSENT_REVOKED: "el inquilino respondió BAJA",
+    BlockReason.CONSENT_REVOKED: "el inquilino pidió no recibir avisos",
     BlockReason.SUNDAY: "hoy es domingo",
     BlockReason.HOLIDAY: "hoy es feriado",
     BlockReason.DAY_OFF: "hoy no es día de contacto en tus reglas",
@@ -30,6 +30,7 @@ REASON_TEXT = {
     BlockReason.WEEKLY_LIMIT: "ya recibió el máximo de recordatorios de esta semana",
     BlockReason.ACTIVE_PROMISE: "tiene una promesa de pago vigente",
     BlockReason.PENDING_PAYMENT: "envió un comprobante que falta confirmar",
+    BlockReason.RECEIPT_TO_REVIEW: "envió un comprobante que falta revisar",
 }
 
 # rule_sets.reminder_sequence step → template (the sequence data keeps its own names).
@@ -63,6 +64,11 @@ class ReminderBlockedError(Exception):
             return (
                 f"{self.tenant_name} envió un comprobante. "
                 "Confírmalo o recházalo antes de enviarle un recordatorio."
+            )
+        if BlockReason.RECEIPT_TO_REVIEW in self.reasons:
+            return (
+                f"{self.tenant_name} envió un comprobante. "
+                "Revísalo antes de enviarle un recordatorio."
             )
         reasons = ", ".join(REASON_TEXT[r] for r in self.reasons)
         return f"No podemos enviar el recordatorio ahora: {reasons}."

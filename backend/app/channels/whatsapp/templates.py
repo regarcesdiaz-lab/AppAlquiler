@@ -13,7 +13,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.domain.messaging_rules import MessageKind
+from app.core.config import get_settings
+from app.domain.messaging_rules import BUSINESS_INITIATED, MessageKind
 from app.models.enums import AssistantTone
 
 HERE = Path(__file__).resolve().parent
@@ -26,6 +27,14 @@ TONES: tuple[Tone, ...] = ("tu", "usted")
 VARIABLE = re.compile(r"\{\{\s*([a-z][a-z0-9_]*)\s*\}\}")
 ADJACENT_VARIABLES = re.compile(r"\}\}\s*\{\{")
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+# The tenant's portal link, only in assisted texts. Its value is a key to the lease, so it is
+# filled in when the text is shown or sent, never when it is stored.
+LINK_VARIABLE = "enlace"
+LINK_PLACEHOLDER = "{{enlace}}"
+# Only make sense when the tenant writes to the central number (checked in assisted texts).
+CENTRAL_NUMBER_WORDS = re.compile(r"\b(MENÚ|MENU|BAJA|ALTA)\b")
+CENTRAL_NUMBER_PHRASES = ("por este número", "por aquí", "número central")
 
 # Meta limits (WhatsApp Cloud API).
 TEMPLATE_BODY_MAX = 1024
@@ -70,8 +79,28 @@ class _Strict(BaseModel):
 
 
 class TemplateButton(_Strict):
+    """A quick reply ("action") or a link to the tenant's portal (url = "portal")."""
+
     text: str = Field(min_length=1, max_length=TEMPLATE_BUTTON_MAX)
-    action: str = Field(pattern=NAME.pattern)
+    action: str | None = Field(default=None, pattern=NAME.pattern)
+    url: Literal["portal"] | None = None
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> "TemplateButton":
+        if (self.action is None) == (self.url is None):
+            raise ValueError(f"Button {self.text!r} needs either an action or a url")
+        return self
+
+
+def check_assisted_text(label: str, text: str) -> None:
+    """The owner sends it from their own number: nothing may ask to answer the central one."""
+    lowered = text.lower()
+    found = CENTRAL_NUMBER_WORDS.search(text)
+    phrase = next((p for p in CENTRAL_NUMBER_PHRASES if p in lowered), None)
+    if found or phrase:
+        raise ValueError(
+            f"{label}: {found.group(0) if found else phrase!r} only works with the central number"
+        )
 
 
 class TemplateDef(_Strict):
@@ -84,6 +113,9 @@ class TemplateDef(_Strict):
     example: dict[str, str]
     tu: str
     usted: str
+    # Assisted mode: required in every template the business starts.
+    tu_asistido: str | None = None
+    usted_asistido: str | None = None
 
     @field_validator("key")
     @classmethod
@@ -113,8 +145,41 @@ class TemplateDef(_Strict):
                 raise ValueError(f"{label}: two variables cannot be next to each other")
         return self
 
+    @model_validator(mode="after")
+    def _url_button(self) -> "TemplateDef":
+        links = [b for b in self.buttons if b.url is not None]
+        if len(links) > 1 or (links and self.buttons[-1].url is None):
+            raise ValueError(f"{self.key}: at most one link button, after the quick replies")
+        return self
+
+    @model_validator(mode="after")
+    def _assisted_rules(self) -> "TemplateDef":
+        for tone in TONES:
+            label = f"{self.key}_{tone}_asistido"
+            text = self.assisted_body(tone)
+            if text is None:
+                if self.kind in BUSINESS_INITIATED:
+                    raise ValueError(f"{label}: missing text for assisted mode")
+                continue
+            used = sorted(set(variables_in(text)))
+            if used != sorted({*self.variables, LINK_VARIABLE}):
+                raise ValueError(f"{label}: variables {used} must be the template's plus enlace")
+            check_assisted_text(label, text)
+        return self
+
     def body(self, tone: Tone) -> str:
         return self.tu if tone == "tu" else self.usted
+
+    def assisted_body(self, tone: Tone) -> str | None:
+        return self.tu_asistido if tone == "tu" else self.usted_asistido
+
+    @property
+    def quick_replies(self) -> tuple[TemplateButton, ...]:
+        return tuple(b for b in self.buttons if b.action is not None)
+
+    @property
+    def link_button(self) -> TemplateButton | None:
+        return next((b for b in self.buttons if b.url is not None), None)
 
     def meta_name(self, tone: Tone) -> str:
         return f"{self.key}_{tone}"
@@ -167,6 +232,7 @@ class TemplatesFile(_Strict):
     language: str
     category: Literal["UTILITY"]
     footer: dict[Tone, str]
+    assisted_footer: dict[Tone, str]
     templates: dict[str, TemplateDef]
 
     @model_validator(mode="before")
@@ -186,6 +252,10 @@ class TemplatesFile(_Strict):
                 raise ValueError(f"Footer ({tone}) is longer than {TEMPLATE_FOOTER_MAX}")
             if variables_in(text):
                 raise ValueError("Footers cannot have variables")
+            assisted = self.assisted_footer.get(tone)
+            if not assisted or variables_in(assisted):
+                raise ValueError(f"Missing or invalid assisted footer for tone {tone!r}")
+            check_assisted_text(f"assisted_footer.{tone}", assisted)
         return self
 
 
@@ -199,6 +269,23 @@ class MessagesFile(_Strict):
         for key, value in (data.get("messages") or {}).items():
             value.setdefault("key", key)
         return data
+
+
+def portal_base_url() -> str:
+    """Fixed part of the portal link; Meta approves it, so the domain must be final first."""
+    return f"{get_settings().PORTAL_URL.rstrip('/')}/i/"
+
+
+def _button_for_meta(button: TemplateButton) -> dict[str, Any]:
+    if button.url is None:
+        return {"type": "QUICK_REPLY", "text": button.text}
+    base = portal_base_url()
+    return {
+        "type": "URL",
+        "text": button.text,
+        "url": f"{base}{{{{1}}}}",
+        "example": [f"{base}EJEMPLO"],
+    }
 
 
 class Catalog:
@@ -241,6 +328,17 @@ class Catalog:
             raise TemplateError(f"{key}: missing values for {sorted(missing)}")
         return render(definition.body(tone), params)
 
+    def render_assisted(self, key: str, tone: Tone, params: dict[str, str], link: str) -> str:
+        """The text the owner sends from their own WhatsApp, with the tenant's link."""
+        definition = self.template(key)
+        body = definition.assisted_body(tone)
+        if body is None:
+            raise TemplateError(f"{key} has no text for assisted mode")
+        text = render(body, {**params, LINK_VARIABLE: link})
+        if definition.footer:
+            text = f"{text}\n\n{self._templates.assisted_footer[tone]}"
+        return text
+
     def export_for_meta(self, language: str | None = None) -> list[dict[str, Any]]:
         """Template definitions in the shape of Meta's "create message template" request."""
         result: list[dict[str, Any]] = []
@@ -275,9 +373,7 @@ class Catalog:
                     components.append(
                         {
                             "type": "BUTTONS",
-                            "buttons": [
-                                {"type": "QUICK_REPLY", "text": b.text} for b in definition.buttons
-                            ],
+                            "buttons": [_button_for_meta(b) for b in definition.buttons],
                         }
                     )
                 result.append(
