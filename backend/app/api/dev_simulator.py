@@ -41,7 +41,7 @@ from app.models import (
     User,
     WhatsAppConversation,
 )
-from app.models.enums import MessageDirection, MessageStatus, NoticeChannel
+from app.models.enums import MessageChannel, MessageDirection, MessageStatus, NoticeChannel
 from app.services import messaging, portal, reminders
 from app.services.inbound import find_candidates, handle_webhook_payload, is_opted_out
 from app.services.messaging import SESSION_WINDOW, apartment_label, latest_consent
@@ -341,6 +341,16 @@ def fail_last(phone: str, db: DbSession) -> dict[str, Any]:
     if not outbound:
         raise HTTPException(409, "No hay mensajes enviados a este número")
     last = outbound[-1]
+    # The open chat marks everything as read at once, and a read message can't fail any more:
+    # take it back to "sent", as if the tenant's phone had never received it.
+    message = db.scalar(select(Message).where(Message.provider_message_id == last["id"]))
+    if (
+        message is not None
+        and message.channel == MessageChannel.WHATSAPP
+        and message.status in {MessageStatus.DELIVERED, MessageStatus.READ}
+    ):
+        message.status = MessageStatus.SENT
+        db.flush()
     update = StatusUpdate(last["id"], "failed", utc_now(), *UNDELIVERABLE)
     handle_webhook_payload(db, _status_payload(update, phone))
     simulator.set_status(phone, last["id"], "failed")

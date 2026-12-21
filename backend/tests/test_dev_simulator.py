@@ -165,6 +165,23 @@ def test_simulated_delivery_failure(client: TestClient, db_session: Session, ten
     assert reply.status == MessageStatus.FAILED and reply.error.startswith("131026")
 
 
+def test_failing_a_reminder_already_read_gives_it_to_the_owner(
+    client: TestClient, db_session: Session, tenant_chat
+) -> None:
+    tenant_chat.payment.status = PaymentStatus.REJECTED
+    db_session.commit()
+    (lease,) = chat(client)["leases"]
+    assert client.post(f"{API}/leases/{lease['lease_id']}/reminder").status_code == 200
+    # The page is open: the reminder is "read" before anyone can press the button.
+    assert chat(client)["entries"][-1]["status"] == "read"
+    for _ in range(2):  # pressing it twice changes nothing
+        assert client.post(f"{API}/chats/%2B18095550101/fail-last").status_code == 200
+        after = chat(client)
+        (notice,) = after["leases"][0]["notices"]
+        assert notice["can_send"] and notice["reason"] == "WhatsApp no pudo entregarlo. Envíalo tú."
+        assert after["entries"][-1]["status"] == "ready"  # "Pasó a modo asistido"
+
+
 def test_contacts_list_tenants_owners_and_other_numbers(
     client: TestClient, db_session: Session, tenant_chat, whatsapp: SimulatorChannel
 ) -> None:
