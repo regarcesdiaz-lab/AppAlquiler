@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import ConsentRecord, Lease, Payment, Tenant, TimelineEvent, Unit
-from app.models.enums import PaymentSource, PaymentStatus
+from app.models.enums import PaymentMethod, PaymentSource, PaymentStatus
 from app.services.exports import IMPORT_COLUMNS, XLSX_MEDIA_TYPE, safe_cell_text
 from tests.api_utils import make_owner, make_portfolio, ok
 from tests.factories import add
@@ -29,7 +29,8 @@ def _payments(db: Session, lease: Lease, count: int) -> None:
                 amount=Decimal("100.00") + i,
                 paid_on=dt.date(2026, 1, 1) + dt.timedelta(days=i),
                 status=PaymentStatus.REJECTED,
-                source=PaymentSource.MANUAL_CASH,
+                source=PaymentSource.OWNER_RECORDED,
+                method=PaymentMethod.CASH,
             ),
         )
 
@@ -100,7 +101,7 @@ def test_export_escapes_formulas_and_writes_exact_numbers(
     tenant_cell = sheet.cell(2, 2)
     assert tenant_cell.data_type == "s"
     assert tenant_cell.value.startswith("'=")
-    assert sheet.cell(2, 9).data_type == "s" and sheet.cell(2, 9).value.startswith("'+")
+    assert sheet.cell(2, 10).data_type == "s" and sheet.cell(2, 10).value.startswith("'+")
     assert sheet.cell(2, 5).value == 25000
     assert sheet.cell(2, 6).value == "Por confirmar"
     # No cell anywhere is stored as a formula.

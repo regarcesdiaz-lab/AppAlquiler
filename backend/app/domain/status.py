@@ -1,4 +1,6 @@
-"""Tenant status (the Home traffic light) and urgency order. Pure functions, no I/O.
+"""Tenant status, as the engine sees it. Pure functions, no I/O.
+
+The owner never sees these states: ``app.domain.visible_status`` translates them.
 
 Rules, evaluated in this order; the first that matches wins:
 
@@ -9,7 +11,7 @@ Rules, evaluated in this order; the first that matches wins:
    date already passed counts as broken and no longer protects the tenant.
 4. ``overdue``: an open debit's due date has passed (from the day after the due date, even
    during grace). ``in_grace`` is true while today is within the grace days of the oldest open
-   debit, so the interface can show "Atrasado · en gracia". Late fees wait for grace to end.
+   debit. Late fees wait for grace to end.
 5. ``upcoming``: there is an open debit that is not due yet.
 6. ``paid``: nothing is owed.
 
@@ -18,7 +20,7 @@ that is past due (0 when nothing is late).
 """
 
 import datetime as dt
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -35,22 +37,12 @@ class TenantState(StrEnum):
     VACANT = "vacant"
 
 
-# Home screen order (CLAUDE.md): most urgent first.
-URGENCY_ORDER: tuple[TenantState, ...] = (
-    TenantState.OVERDUE,
-    TenantState.PENDING_CONFIRMATION,
-    TenantState.PROMISE,
-    TenantState.UPCOMING,
-    TenantState.PAID,
-    TenantState.VACANT,
-)
-_RANK = {state: rank for rank, state in enumerate(URGENCY_ORDER)}
-
-
 @dataclass(frozen=True)
 class OpenDebit:
     due_on: dt.date
     outstanding: Decimal
+    # The full amount, to tell a debit that is partly paid.
+    charged: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -92,21 +84,3 @@ def tenant_status(data: StatusInput, today: dt.date) -> TenantStatus:
     if open_debits:
         return status(TenantState.UPCOMING)
     return status(TenantState.PAID)
-
-
-@dataclass(frozen=True)
-class HomeRow[T]:
-    """A row of the Home list: its status plus whatever the caller needs to show (``item``)."""
-
-    status: TenantStatus
-    item: T
-    tiebreak: str = ""  # e.g. the tenant's name, so equal rows keep a stable order
-
-
-def urgency_key(row: HomeRow[object]) -> tuple[int, Decimal, int, str]:
-    """State order first; within a state, larger debt first, then more days late."""
-    return (_RANK[row.status.state], -row.status.amount_due, -row.status.days_late, row.tiebreak)
-
-
-def sort_by_urgency[T](rows: Iterable[HomeRow[T]]) -> list[HomeRow[T]]:
-    return sorted(rows, key=urgency_key)

@@ -124,6 +124,39 @@ def test_payment_confirmed_by_a_user_is_accepted(db_session: Session) -> None:
     assert payment.status == PaymentStatus.CONFIRMED
 
 
+def test_voiding_needs_who_when_and_why(db_session: Session) -> None:
+    org = make_org(db_session)
+    lease = make_lease(db_session, org)
+    owner = make_user(db_session, org)
+    full = {"voided_at": utc_now(), "voided_by_user_id": owner.id, "void_reason": "Error"}
+
+    def payment(status: PaymentStatus, **fields) -> None:
+        make_payment(db_session, lease, status=status, **fields)
+
+    payment(PaymentStatus.VOIDED, **full)
+    for missing in full:
+        rest = {k: v for k, v in full.items() if k != missing}
+        assert_rejected(db_session, lambda rest=rest: payment(PaymentStatus.VOIDED, **rest))
+    assert_rejected(db_session, lambda: payment(PaymentStatus.REPORTED, **full))
+
+
+def test_a_payment_is_voided_only_once_in_the_ledger(db_session: Session) -> None:
+    lease = make_lease(db_session, make_org(db_session))
+    payment = make_payment(db_session, lease)
+
+    def void() -> None:
+        adjustment = LedgerEntryType.ADJUSTMENT
+        make_charge(db_session, lease, type=adjustment, payment_id=payment.id)
+
+    void()
+    assert_rejected(db_session, void)
+
+
+def test_a_recorded_payment_needs_its_method(db_session: Session) -> None:
+    lease = make_lease(db_session, make_org(db_session))
+    assert_rejected(db_session, lambda: make_payment(db_session, lease, method=None))
+
+
 def test_new_payment_defaults_to_reported(db_session: Session) -> None:
     payment = make_payment(db_session, make_lease(db_session, make_org(db_session)))
     assert payment.status == PaymentStatus.REPORTED

@@ -35,9 +35,19 @@ from app.models.enums import (
     PromiseCreator,
 )
 from app.services import portal
-from tests.api_utils import PASSWORD, Owner, Portfolio, make_owner, make_portfolio, ok
+from tests.api_utils import (
+    PASSWORD,
+    Owner,
+    Portfolio,
+    make_owner,
+    make_portfolio,
+    ok,
+    record_payment,
+)
 from tests.factories import add, make_lease, make_payment, make_unit
 from tests.whatsapp_utils import EXE_BYTES, JPEG_BYTES, PDF_BYTES, inbound, last_text
+
+pytestmark = pytest.mark.usefixtures("full_automation")
 
 SD = ZoneInfo("America/Santo_Domingo")
 MONDAY_10AM = dt.datetime(2026, 11, 23, 10, 0, tzinfo=SD)
@@ -159,7 +169,7 @@ def test_states_promise_payment_to_confirm_and_up_to_date(
     db_session.commit()
 
     cash = {"amount": "25000.00", "paid_on": "2026-11-23"}
-    ok(client, "POST", f"/v1/leases/{lease.id}/payments/cash", owner.headers, json=cash)
+    assert record_payment(client, owner, lease, method="cash").status_code == 201
     body = page(client, db_session, lease)
     assert (body["state"], body["amount_due"], body["days_late"]) == ("paid", "0.00", 0)
     assert body["payments"] == [cash]

@@ -43,9 +43,17 @@ class Settings(BaseSettings):
     MAGIC_LINK_TTL_MINUTES: int = 15
     # Web panel base URL: magic links point here (the app opens them through universal links).
     PANEL_URL: str = "http://localhost:8081"
+    # The tenant's portal (phase 4B), off in v1: its routes answer 404, no links are made and
+    # PORTAL_LINK_KEY isn't needed. The code and its tests stay.
+    PORTAL_ENABLED: bool = False
+    # The central WhatsApp number (Meta), the tenant's assistant and everything that starts with
+    # an inbound message: receipts to review, payments to confirm. Off in v1: the owner sends
+    # every notice from their own WhatsApp and records the payments.
+    AUTOMATION_ENABLED: bool = False
     # Tenant portal base URL (its own subdomain in production): links are <PORTAL_URL>/i/<token>.
     PORTAL_URL: str = "http://localhost:8081"
-    # Derives the tenants' portal links. Separate from SECRET_KEY and required in production.
+    # Derives the tenants' portal links. Separate from SECRET_KEY and required in production when
+    # the portal is on.
     # Changing it invalidates every link at once.
     PORTAL_LINK_KEY: str = ""
     # Custom scheme of the app (mobile/app.json "scheme"), used for development deep links.
@@ -109,12 +117,12 @@ class Settings(BaseSettings):
 
     @property
     def automatic_notices_available(self) -> bool:
-        """The central number can send: for real, or to the local simulator in development.
+        """The central number is on and can send: for real, or to the local simulator.
 
         In production with the simulator (the pilot, before Meta's approval) it can't, and every
         notice goes out in assisted mode instead of "sent" to nobody.
         """
-        return self.MESSAGING_MODE == "live" or not self.is_production
+        return self.AUTOMATION_ENABLED and (self.MESSAGING_MODE == "live" or not self.is_production)
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
@@ -132,6 +140,8 @@ class Settings(BaseSettings):
     def _production_needs_a_secret(self) -> "Settings":
         if self.is_production and len(self.SECRET_KEY) < MIN_SECRET_KEY_LENGTH:
             raise ValueError(f"SECRET_KEY must have at least {MIN_SECRET_KEY_LENGTH} characters")
+        if not self.PORTAL_ENABLED:
+            return self
         if self.is_production and len(self.PORTAL_LINK_KEY) < MIN_SECRET_KEY_LENGTH:
             raise ValueError(
                 f"PORTAL_LINK_KEY must have at least {MIN_SECRET_KEY_LENGTH} characters"

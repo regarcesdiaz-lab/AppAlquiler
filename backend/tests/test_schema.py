@@ -129,3 +129,59 @@ def test_migrations_downgrade_and_upgrade_cleanly() -> None:
         command.upgrade(config, "head")
     finally:
         drop_database(url_str)
+
+
+def test_0006_keeps_the_cash_payments_and_retires_the_old_notices() -> None:
+    base_url = make_url(get_settings().TEST_DATABASE_URL)
+    url = base_url.set(database=f"{base_url.database}_data_{uuid.uuid4().hex[:8]}")
+    url_str = url.render_as_string(hide_password=False)
+    ensure_database_exists(url_str)
+    engine = make_engine(url_str)
+    ids = {k: uuid.uuid4() for k in ("org", "user", "unit", "tenant", "lease", "payment", "msg")}
+    try:
+        config = alembic_config(url_str)
+        command.upgrade(config, "0005")
+        with engine.begin() as conn:
+            for statement in (
+                "INSERT INTO organizations (id, name) VALUES (:org, 'Vieja')",
+                "INSERT INTO users (id, organization_id, email, full_name, role)"
+                " VALUES (:user, :org, 'a@example.com', 'Ana', 'owner')",
+                "INSERT INTO units (id, organization_id, code) VALUES (:unit, :org, '1A')",
+                "INSERT INTO tenants (id, organization_id, full_name, phone)"
+                " VALUES (:tenant, :org, 'Luis', '+18095550101')",
+                "INSERT INTO leases (id, organization_id, unit_id, tenant_id, rent_amount,"
+                " due_day, deposit_amount, start_date)"
+                " VALUES (:lease, :org, :unit, :tenant, 25000, 1, 0, '2026-01-01')",
+                "INSERT INTO payments (id, organization_id, lease_id, amount, paid_on, status,"
+                " source, reference, confirmed_by_user_id, confirmed_at) VALUES (:payment, :org,"
+                " :lease, 25000, '2026-11-01', 'confirmed', 'manual_cash', 'Recibo 15', :user,"
+                " now())",
+                "INSERT INTO messages (id, organization_id, lease_id, channel, direction, kind,"
+                " content_type, body, status, expires_at) VALUES (:msg, :org, :lease, 'assisted',"
+                " 'outbound', 'welcome', 'template', 'x', 'ready', now())",
+                "INSERT INTO inbox_items (organization_id, lease_id, message_id, type, summary,"
+                " status, priority) VALUES (:org, :lease, :msg, 'notice_ready', 'x', 'open', 2)",
+            ):
+                conn.execute(text(statement), ids)
+        query = text("SELECT source, method, note, reference, status FROM payments")
+        command.upgrade(config, "0006")
+        with engine.connect() as conn:
+            row = conn.execute(query).one()
+            assert tuple(row) == ("owner_recorded", "cash", "Recibo 15", None, "confirmed")
+            assert conn.execute(text("SELECT status FROM messages")).scalar() == "expired"
+            assert conn.execute(text("SELECT status FROM inbox_items")).scalar() == "dismissed"
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE payments SET status = 'voided', voided_at = now(),"
+                    " voided_by_user_id = :user, void_reason = 'Error'"
+                ),
+                ids,
+            )
+        command.downgrade(config, "0005")
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT source, reference, status FROM payments")).one()
+            assert tuple(row) == ("manual_cash", "Recibo 15", "confirmed")
+    finally:
+        engine.dispose()
+        drop_database(url_str)

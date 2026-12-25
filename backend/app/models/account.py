@@ -28,6 +28,7 @@ class Organization(IdMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("currency ~ '^[A-Z]{3}$'", name="currency_iso"),
         CheckConstraint("next_receipt_number >= 1", name="next_receipt_number_positive"),
+        CheckConstraint(f"contact_phone {E164_CHECK}", name="contact_phone_e164"),
     )
 
     name: Mapped[str] = mapped_column(String(200))
@@ -41,6 +42,8 @@ class Organization(IdMixin, TimestampMixin, Base):
         default=NoticeChannel.ASSISTED,
         server_default=NoticeChannel.ASSISTED.value,
     )
+    # WhatsApp where the tenants write to the owner. NULL means the owner's own whatsapp_phone.
+    contact_phone: Mapped[str | None] = mapped_column(String(16))
     # Next receipt number; taken with SELECT ... FOR UPDATE when a receipt is issued.
     next_receipt_number: Mapped[int] = mapped_column(default=1, server_default=text("1"))
 

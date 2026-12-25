@@ -21,6 +21,7 @@ from app.models.base import (
 from app.models.enums import (
     AccountType,
     LedgerEntryType,
+    PaymentMethod,
     PaymentSource,
     PaymentStatus,
     PromiseCreator,
@@ -83,6 +84,13 @@ class LedgerEntry(OrgScopedMixin, AppendOnlyMixin, CreatedAtMixin, Base):
             unique=True,
             postgresql_where=text("type = 'payment'"),
         ),
+        # A payment is voided at most once, whoever asks twice.
+        Index(
+            "uq_ledger_entries_payment_void",
+            "payment_id",
+            unique=True,
+            postgresql_where=text("type = 'adjustment' AND payment_id IS NOT NULL"),
+        ),
         # Home screen: collected vs expected for the month.
         Index("ix_ledger_entries_org_period_type", "organization_id", "period", "type"),
         Index("ix_ledger_entries_lease_period", "lease_id", "period"),
@@ -101,7 +109,7 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
 
     The AI never confirms a payment (rule 3): reconciliation leaves it "reported" and only a
     user can move it to "confirmed", which the database enforces by requiring
-    confirmed_by_user_id.
+    confirmed_by_user_id. A payment recorded by mistake is voided, never deleted.
     """
 
     __tablename__ = "payments"
@@ -109,6 +117,9 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
         scoped_fk("lease_id", "leases"),
         scoped_fk("destination_bank_account_id", "bank_accounts"),
         scoped_fk("confirmed_by_user_id", "users"),
+        scoped_fk("voided_by_user_id", "users"),
+        # A double tap on "Registrar pago" sends the same key.
+        UniqueConstraint("organization_id", "idempotency_key"),
         CheckConstraint("amount > 0", name="amount_positive"),
         CheckConstraint(
             "status <> 'confirmed'"
@@ -118,6 +129,14 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
         CheckConstraint(
             "source NOT IN ('whatsapp_receipt', 'owner_upload') OR file_key IS NOT NULL",
             name="receipt_source_has_file",
+        ),
+        CheckConstraint(
+            "num_nonnulls(voided_at, voided_by_user_id, void_reason)"
+            " = CASE WHEN status = 'voided' THEN 3 ELSE 0 END",
+            name="voided_by_a_user_with_a_reason",
+        ),
+        CheckConstraint(
+            "source <> 'owner_recorded' OR method IS NOT NULL", name="owner_recorded_has_method"
         ),
         # Home screen: payments waiting for the owner's confirmation.
         Index(
@@ -137,6 +156,10 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
     # Bank the tenant paid from, as written on the receipt.
     bank: Mapped[str | None] = mapped_column(String(100))
     reference: Mapped[str | None] = mapped_column(String(100))
+    method: Mapped[PaymentMethod | None] = mapped_column(str_enum(PaymentMethod, "payment_method"))
+    # Only for the owner.
+    note: Mapped[str | None] = mapped_column(String(500))
+    idempotency_key: Mapped[uuid.UUID | None]
     status: Mapped[PaymentStatus] = mapped_column(
         str_enum(PaymentStatus, "payment_status"), default=PaymentStatus.REPORTED
     )
@@ -147,6 +170,9 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
     ai_extracted: Mapped[dict[str, Any] | None]
     confirmed_by_user_id: Mapped[uuid.UUID | None]
     confirmed_at: Mapped[dt.datetime | None]
+    voided_by_user_id: Mapped[uuid.UUID | None]
+    voided_at: Mapped[dt.datetime | None]
+    void_reason: Mapped[str | None] = mapped_column(String(300))
 
 
 class PaymentPromise(OrgScopedMixin, TimestampMixin, Base):
@@ -155,6 +181,7 @@ class PaymentPromise(OrgScopedMixin, TimestampMixin, Base):
     __tablename__ = "payment_promises"
     __table_args__ = org_table_args(
         scoped_fk("lease_id", "leases"),
+        scoped_fk("closed_by_payment_id", "payments"),
         CheckConstraint("amount IS NULL OR amount > 0", name="amount_positive"),
         # At most one active promise per lease.
         Index(
@@ -173,6 +200,9 @@ class PaymentPromise(OrgScopedMixin, TimestampMixin, Base):
         str_enum(PromiseStatus, "promise_status"), default=PromiseStatus.ACTIVE
     )
     created_by: Mapped[PromiseCreator] = mapped_column(str_enum(PromiseCreator, "promise_creator"))
+    note: Mapped[str | None] = mapped_column(String(500))
+    # The payment that fulfilled it: voiding that payment opens the agreement again.
+    closed_by_payment_id: Mapped[uuid.UUID | None]
 
 
 class Receipt(OrgScopedMixin, CreatedAtMixin, Base):

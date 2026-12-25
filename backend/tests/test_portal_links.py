@@ -16,6 +16,8 @@ from app.services import portal
 from app.services.messaging import send_welcome
 from tests.api_utils import Owner, Portfolio, make_owner, make_portfolio, ok
 
+pytestmark = pytest.mark.usefixtures("full_automation")
+
 
 @pytest.fixture
 def owner(db_session: Session) -> Owner:

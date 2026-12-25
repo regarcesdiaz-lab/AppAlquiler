@@ -68,17 +68,24 @@ class Issue(OrgScopedMixin, TimestampMixin, Base):
 
 
 class Document(OrgScopedMixin, CreatedAtMixin, Base):
-    """A file attached to a lease (signed contract, ID card, other)."""
+    """A file attached to a lease: receipt, contract, photos of the unit, other.
+
+    It is only a file: uploading one never creates a payment nor changes the balance.
+    """
 
     __tablename__ = "documents"
     __table_args__ = org_table_args(
         scoped_fk("lease_id", "leases"),
+        scoped_fk("payment_id", "payments"),
         scoped_fk("uploaded_by_user_id", "users"),
         Index("ix_documents_lease_uploaded", "lease_id", "uploaded_at"),
     )
 
     lease_id: Mapped[uuid.UUID]
     type: Mapped[DocumentType] = mapped_column(str_enum(DocumentType, "document_type"))
+    # The payment it belongs to, if the owner says so.
+    payment_id: Mapped[uuid.UUID | None]
+    note: Mapped[str | None] = mapped_column(String(500))
     file_key: Mapped[str] = mapped_column(String(512))
     original_filename: Mapped[str] = mapped_column(String(255))
     content_type: Mapped[str] = mapped_column(String(100))

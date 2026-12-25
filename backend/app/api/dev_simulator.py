@@ -1,13 +1,18 @@
 """Local WhatsApp simulator (development only; never mounted in production).
 
-Page: GET /dev/whatsapp. What you type there becomes a webhook payload in Meta's exact format
-and goes through the same function as the real webhook (parser → queue → idempotency → router).
+Page: GET /dev/whatsapp. In v1 it stands in for the owner's screens until the app has them (phase
+10): each lease with its visible state, the notices that are ready (text, wa.me link, mark as
+sent), "Recordar ahora", the tenant's link and QR, "Registrar pago", "Anular pago" and the agreed
+date. Those actions call the same routes as the app, as that organization's owner.
+
+With AUTOMATION_ENABLED it is also the central number: what you type there becomes a webhook
+payload in Meta's exact format and goes through the same function as the real webhook (parser →
+queue → idempotency → router).
 Delivery statuses come back through the same status updater: "delivered" on the next refresh,
 "read" while that chat is open.
 
-It also stands in for the owner's screens of assisted mode until the app has them: choose how an
-organization sends its notices, see the ones that are ready (text, wa.me link, mark as sent), ask
-for a reminder and open the tenant's portal or its QR.
+With PORTAL_ENABLED it also opens the tenant's portal. Off, those parts answer 404 and the page
+hides them.
 
 No authentication: it lists every test tenant and owner in the local database. It is only
 mounted when APP_ENV is not production and MESSAGING_MODE=simulator.
@@ -17,33 +22,46 @@ import datetime as dt
 import json
 import uuid
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Header, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 
-from app.api.deps import DbSession
+from app.api.deps import AUTOMATION_ONLY, PORTAL_ONLY, AuthContext, DbSession
+from app.api.v1 import lease_money
+from app.api.v1 import leases as lease_routes
+from app.api.v1 import payments as payment_routes
 from app.channels.whatsapp import get_simulator
 from app.channels.whatsapp.base import MAX_MEDIA_BYTES, StatusUpdate
 from app.channels.whatsapp.simulator import new_provider_id
 from app.core.config import get_settings
-from app.core.timezone import utc_now
+from app.core.timezone import local_today, utc_now
 from app.domain.phones import InvalidPhoneError, normalize_phone
 from app.models import (
     Building,
     Lease,
     Message,
     Organization,
+    Payment,
     Tenant,
     Unit,
     User,
     WhatsAppConversation,
 )
-from app.models.enums import MessageChannel, MessageDirection, MessageStatus, NoticeChannel
+from app.models.enums import (
+    AuthMethod,
+    MessageChannel,
+    MessageDirection,
+    MessageStatus,
+    NoticeChannel,
+    PaymentStatus,
+)
+from app.schemas.notices import WhatsAppLinkOut
 from app.services import messaging, portal, reminders
 from app.services.inbound import find_candidates, handle_webhook_payload, is_opted_out
+from app.services.lease_state import load_lease_state
 from app.services.messaging import SESSION_WINDOW, apartment_label, latest_consent
 from app.services.notices import list_notices
 
@@ -52,6 +70,7 @@ PAGE = Path(__file__).resolve().parent / "static" / "simulator.html"
 SIMULATED_PHONE_NUMBER_ID = "SIMULATOR"
 # A status for a message whose send hasn't committed yet waits for the next refresh.
 STATUS_GRACE = dt.timedelta(seconds=5)
+PAYMENTS_SHOWN = 6
 UNDELIVERABLE = (131026, "Message undeliverable")
 
 
@@ -155,6 +174,12 @@ def page() -> FileResponse:
     return FileResponse(PAGE, media_type="text/html; charset=utf-8")
 
 
+@router.get("/api/features")
+def features() -> dict[str, bool]:
+    settings = get_settings()
+    return {"automation": settings.AUTOMATION_ENABLED, "portal": settings.PORTAL_ENABLED}
+
+
 @router.get("/api/contacts")
 def contacts(db: DbSession) -> list[dict[str, Any]]:
     by_phone: dict[str, dict[str, Any]] = {}
@@ -218,11 +243,36 @@ def _sync_statuses(db: DbSession, phone: str, viewing: bool) -> None:
     db.commit()
 
 
+def _payments(db: DbSession, lease: Lease) -> list[dict[str, Any]]:
+    stmt = (
+        select(Payment)
+        .where(
+            Payment.lease_id == lease.id,
+            Payment.status.in_([PaymentStatus.CONFIRMED, PaymentStatus.VOIDED]),
+        )
+        .order_by(Payment.paid_on.desc(), Payment.created_at.desc())
+        .limit(PAYMENTS_SHOWN)
+    )
+    return [
+        {
+            "id": str(p.id),
+            "amount": str(p.amount),
+            "paid_on": p.paid_on.isoformat(),
+            "method": p.method.value if p.method else None,
+            "voided": p.status == PaymentStatus.VOIDED,
+            "void_reason": p.void_reason,
+        }
+        for p in db.scalars(stmt).all()
+    ]
+
+
 @router.get("/api/chats/{phone}")
 def chat(phone: str, db: DbSession, viewing: bool = False) -> dict[str, Any]:
     phone = _phone(phone)
-    _sync_statuses(db, phone, viewing)
-    entries = get_simulator().chat(phone)
+    entries = []
+    if get_settings().AUTOMATION_ENABLED:  # off, nothing goes through the central number
+        _sync_statuses(db, phone, viewing)
+        entries = get_simulator().chat(phone)
     ids = [e["id"] for e in entries]
     stored = {
         m.provider_message_id: m
@@ -245,8 +295,15 @@ def chat(phone: str, db: DbSession, viewing: bool = False) -> dict[str, Any]:
         if candidate.lease is None:
             continue
         consent = latest_consent(db, candidate.lease.id)
+        zone = candidate.org.timezone
+        visible = load_lease_state(db, candidate.lease, local_today(zone), zone).visible
         leases.append(
             {
+                "state": visible.state.value,
+                "status": " · ".join(filter(None, [visible.label, visible.detail])),
+                "amount_due": str(visible.amount_due),
+                "today": local_today(zone).isoformat(),
+                "payments": _payments(db, candidate.lease),
                 "org": candidate.org.name,
                 "org_id": str(candidate.org.id),
                 "channel": messaging.notice_channel(candidate.org).value,
@@ -285,7 +342,7 @@ def chat(phone: str, db: DbSession, viewing: bool = False) -> dict[str, Any]:
         ).all()
         if m.scheduled_for
     ]
-    db.commit()  # a ready notice may have made the tenant's link
+    db.commit()  # the statuses synced above, and a link the portal may have made
     return {
         "phone": phone,
         "entries": entries,
@@ -297,7 +354,7 @@ def chat(phone: str, db: DbSession, viewing: bool = False) -> dict[str, Any]:
     }
 
 
-@router.post("/api/messages")
+@router.post("/api/messages", dependencies=AUTOMATION_ONLY)
 def send_as_contact(data: SimulatedMessage, db: DbSession) -> dict[str, Any]:
     simulator = get_simulator()
     phone = _phone(data.phone)
@@ -323,7 +380,7 @@ def send_as_contact(data: SimulatedMessage, db: DbSession) -> dict[str, Any]:
     return {"provider_message_id": provider_id}
 
 
-@router.post("/api/media")
+@router.post("/api/media", dependencies=AUTOMATION_ONLY)
 def upload_media(file: UploadFile) -> dict[str, Any]:
     content = file.file.read(MAX_MEDIA_BYTES + 1)
     if len(content) > MAX_MEDIA_BYTES:
@@ -333,7 +390,7 @@ def upload_media(file: UploadFile) -> dict[str, Any]:
     return {"media_id": media_id, "mime": mime, "filename": file.filename}
 
 
-@router.post("/api/chats/{phone}/fail-last")
+@router.post("/api/chats/{phone}/fail-last", dependencies=AUTOMATION_ONLY)
 def fail_last(phone: str, db: DbSession) -> dict[str, Any]:
     phone = _phone(phone)
     simulator = get_simulator()
@@ -364,7 +421,7 @@ def clear_chat(phone: str) -> dict[str, bool]:
     return {"cleared": True}
 
 
-# -- assisted mode and the tenant's portal -----------------------------------------------------
+# -- the owner's side, until the app has its screens -------------------------------------------
 
 
 class ChannelIn(BaseModel):
@@ -378,14 +435,55 @@ def _lease(db: DbSession, lease_id: uuid.UUID) -> Lease:
     return lease
 
 
-def _owner_id(db: DbSession, org_id: uuid.UUID) -> uuid.UUID:
-    owner_id = db.scalar(select(User.id).where(User.organization_id == org_id).limit(1))
-    if owner_id is None:
+def _as_owner(db: DbSession, org_id: uuid.UUID) -> AuthContext:
+    owner = db.scalar(select(User).where(User.organization_id == org_id).limit(1))
+    if owner is None:
         raise HTTPException(409, "Esa organización no tiene propietario")
-    return owner_id
+    return AuthContext(owner, "bearer", AuthMethod.PASSWORD, utc_now())
 
 
-@router.put("/api/organizations/{org_id}/channel")
+def _owner_id(db: DbSession, org_id: uuid.UUID) -> uuid.UUID:
+    return _as_owner(db, org_id).user.id
+
+
+@router.get("/api/leases/{lease_id}/whatsapp-link")
+def whatsapp_link(lease_id: uuid.UUID, db: DbSession, response: Response) -> WhatsAppLinkOut:
+    owner = _as_owner(db, _lease(db, lease_id).organization_id)
+    return lease_routes.get_whatsapp_link(lease_id, owner, db, response)
+
+
+@router.post("/api/leases/{lease_id}/payments")
+def record_payment(
+    lease_id: uuid.UUID,
+    data: lease_money.PaymentIn,
+    db: DbSession,
+    response: Response,
+    idempotency_key: Annotated[uuid.UUID, Header()],
+) -> lease_money.PaymentRecordedOut:
+    owner = _as_owner(db, _lease(db, lease_id).organization_id)
+    return lease_money.record_payment(lease_id, data, owner, db, response, idempotency_key)
+
+
+@router.post("/api/payments/{payment_id}/void")
+def void_payment(
+    payment_id: uuid.UUID, data: payment_routes.VoidIn, db: DbSession
+) -> payment_routes.PaymentVoidedOut:
+    payment = db.get(Payment, payment_id)
+    if payment is None:
+        raise HTTPException(404, "No existe ese pago")
+    owner = _as_owner(db, payment.organization_id)
+    return payment_routes.void_payment(payment_id, data, owner, db)
+
+
+@router.post("/api/leases/{lease_id}/promises")
+def agree_date(
+    lease_id: uuid.UUID, data: lease_money.PromiseIn, db: DbSession
+) -> lease_money.PromiseCreatedOut:
+    owner = _as_owner(db, _lease(db, lease_id).organization_id)
+    return lease_money.agree_payment_date(lease_id, data, owner, db)
+
+
+@router.put("/api/organizations/{org_id}/channel", dependencies=AUTOMATION_ONLY)
 def set_channel(org_id: uuid.UUID, data: ChannelIn, db: DbSession) -> dict[str, str]:
     org = db.get(Organization, org_id)
     if org is None:
@@ -422,7 +520,7 @@ def notice_sent(message_id: uuid.UUID, db: DbSession) -> dict[str, str]:
     return {"status": message.status.value}
 
 
-@router.get("/api/leases/{lease_id}/portal")
+@router.get("/api/leases/{lease_id}/portal", dependencies=PORTAL_ONLY)
 def portal_link(lease_id: uuid.UUID, db: DbSession) -> dict[str, str]:
     url = portal.url_for(portal.ensure_link(db, _lease(db, lease_id)))
     db.commit()

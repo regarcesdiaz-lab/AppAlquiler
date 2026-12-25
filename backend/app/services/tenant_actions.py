@@ -7,7 +7,6 @@ timeline) and returns an ``Answer`` from the same catalog of texts. The door onl
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -22,10 +21,10 @@ from app.domain.escalation import (
     tenant_message_task,
     tenant_unplayable_task,
 )
-from app.domain.formatting import format_dop, format_long_date
+from app.domain.formatting import format_day_month, format_dop, format_long_date
 from app.domain.media import EXTENSIONS, MediaCheck, RejectReason, check_receipt_file
 from app.domain.periods import add_months, due_date, period_of
-from app.models import BankAccount, ConsentRecord, Lease, Message
+from app.models import ConsentRecord, Lease, Message
 from app.models.enums import (
     AccountType,
     ActorType,
@@ -39,7 +38,7 @@ from app.models.enums import (
 )
 from app.services import inbox, messaging, receipt_review
 from app.services.lease_state import load_lease_state
-from app.services.messaging import Recipient, latest_consent
+from app.services.messaging import Recipient, active_accounts, latest_consent
 from app.services.storage import get_storage, organization_prefix
 from app.services.timeline import record_event
 
@@ -137,14 +136,6 @@ def balance(db: Session, to: Recipient) -> Answer:
             "fecha": format_long_date(next_rent_due(to.lease, today)),
         },
     )
-
-
-def active_accounts(db: Session, org_id: uuid.UUID) -> Sequence[BankAccount]:
-    return db.scalars(
-        select(BankAccount)
-        .where(BankAccount.organization_id == org_id, BankAccount.is_active)
-        .order_by(BankAccount.created_at, BankAccount.id)
-    ).all()
 
 
 def account_type_label(type_: AccountType) -> str:
@@ -318,9 +309,61 @@ def opt_out(
         method={"whatsapp": "whatsapp_baja"}.get(by, by),
         provider_message_id=provider_message_id,
     )
-    inbox.open_or_update(db, to.lease, consent_revoked_task(to.full_name, by=by))
+    if actor != ActorType.OWNER:  # the owner already knows: they are the one recording it
+        inbox.open_or_update(db, to.lease, consent_revoked_task(to.full_name, by=by))
     messaging.cancel_queued(db, to.lease, "consent_revoked")
     return True
+
+
+class NotOptedOutError(Exception):
+    pass
+
+
+class AskedOnError(Exception):
+    """The date is before the opt-out, or in the future."""
+
+    def __init__(self, stopped_on: dt.date) -> None:
+        super().__init__(stopped_on.isoformat())
+        self.stopped_on = stopped_on
+
+
+def record_opt_in(
+    db: Session, to: Recipient, *, asked_on: dt.date, note: str | None, user_id: uuid.UUID
+) -> ConsentRecord:
+    """The tenant asked the owner, on their own chat, to get the notices again."""
+    assert to.lease is not None and to.tenant is not None
+    last = latest_consent(db, to.lease.id)
+    if last is None or last.revoked_at is None:
+        raise NotOptedOutError
+    now = utc_now()
+    stopped_on = last.revoked_at.astimezone(to.zone).date()
+    if not stopped_on <= asked_on <= now.astimezone(to.zone).date():
+        raise AskedOnError(stopped_on)
+    # Only the day is known. Never before the opt-out it undoes, nor in the future.
+    noon = dt.datetime.combine(asked_on, dt.time(12), tzinfo=to.zone)
+    consent = ConsentRecord(
+        organization_id=to.org.id,
+        lease_id=to.lease.id,
+        tenant_id=to.tenant.id,
+        method=ConsentMethod.OWNER_RECORDED,
+        evidence=f"Pidió volver a recibir los avisos el {format_day_month(asked_on)} de "
+        f"{asked_on.year}." + (f" {note}" if note else ""),
+        granted_at=min(now, max(last.revoked_at, noon)),
+    )
+    db.add(consent)
+    db.flush()
+    record_event(
+        db,
+        to.org.id,
+        "consent.granted",
+        lease=to.lease,
+        actor=ActorType.OWNER,
+        user_id=user_id,
+        method=ConsentMethod.OWNER_RECORDED.value,
+        asked_on=asked_on,
+        note=note,
+    )
+    return consent
 
 
 def opt_in(
@@ -331,7 +374,7 @@ def opt_in(
     evidence: str,
     provider_message_id: str | None = None,
 ) -> bool:
-    """Only the tenant can do this (rule 6). False when the notices were already on."""
+    """The tenant turns them on by their own hand. False when the notices were already on."""
     assert to.lease is not None and to.tenant is not None
     if not is_opted_out(db, to.lease):
         return False

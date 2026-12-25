@@ -112,6 +112,8 @@ def ensure_link(
     user_id: uuid.UUID | None = None,
 ) -> PortalLink:
     """The lease's working link, made now if there is none. Only for active leases."""
+    if not get_settings().PORTAL_ENABLED:
+        raise RuntimeError("The portal is off (PORTAL_ENABLED): no links are made")
     if not lease.is_active:
         raise ValueError("An ended lease has no portal link")
     link = _active_link(db, lease)
@@ -168,8 +170,12 @@ def phone_changed(db: Session, tenant: Tenant, user_id: uuid.UUID) -> None:
             Lease.is_active,
         )
     ).all():
-        if _active_link(db, lease) is not None:
+        if _active_link(db, lease) is None:
+            continue
+        if get_settings().PORTAL_ENABLED:
             regenerate(db, lease, "phone_changed", ActorType.OWNER, user_id)
+        else:
+            revoke(db, lease, "phone_changed", ActorType.OWNER, user_id)
 
 
 def resolve(db: Session, token: str | None) -> OpenLink | None:

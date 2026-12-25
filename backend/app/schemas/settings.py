@@ -15,7 +15,7 @@ from app.domain.rule_templates import (
     RuleTemplate,
 )
 from app.models.enums import AccountType, AssistantTone, NoticeChannel
-from app.schemas.common import ApiModel
+from app.schemas.common import ApiModel, Phone, SensitiveIn
 
 ContactDay = Annotated[int, Field(ge=1, le=6)]  # ISO weekday; Sunday (7) is never allowed
 
@@ -96,7 +96,9 @@ class RuleSetUpdate(BaseModel):
 
 
 class AssistantIn(BaseModel):
-    display_name: str = Field(min_length=1, max_length=60)
+    """Only the tone is used in v1. The name is kept for the automatic channel."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=60)
     tone: AssistantTone
 
 
@@ -105,7 +107,7 @@ class AssistantOut(ApiModel):
     tone: AssistantTone
 
 
-class BankAccountIn(BaseModel):
+class BankAccountIn(SensitiveIn):
     bank_name: str = Field(min_length=1, max_length=100)
     account_type: AccountType
     account_number: str = Field(min_length=4, max_length=34, pattern=r"^[0-9A-Za-z\- ]+$")
@@ -113,7 +115,7 @@ class BankAccountIn(BaseModel):
     alias: str | None = Field(default=None, max_length=60)
 
 
-class BankAccountUpdate(BaseModel):
+class BankAccountUpdate(SensitiveIn):
     bank_name: str | None = Field(default=None, min_length=1, max_length=100)
     account_type: AccountType | None = None
     account_number: str | None = Field(
@@ -132,6 +134,18 @@ class BankAccountOut(ApiModel):
     holder_name: str
     alias: str | None
     is_active: bool
+
+
+class ContactSettingsIn(SensitiveIn):
+    """``null`` goes back to the owner's own WhatsApp."""
+
+    contact_phone: Phone | None
+
+
+class ContactSettingsOut(BaseModel):
+    contact_phone: str | None  # the number chosen for the tenants, if any
+    owner_phone: str | None  # used when there is none
+    effective_phone: str | None  # where the link and the QR lead; null: they can't be made yet
 
 
 class NoticeSettingsIn(BaseModel):

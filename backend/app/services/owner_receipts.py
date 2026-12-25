@@ -11,7 +11,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.core.timezone import utc_now
-from app.domain.media import PDF, RejectReason, check_receipt_file
+from app.domain.media import PDF, check_receipt_file
 from app.models import Lease, Message, Payment, Tenant
 from app.models.enums import (
     ActorType,
@@ -22,15 +22,10 @@ from app.models.enums import (
     MessageStatus,
     PaymentSource,
 )
+from app.services.attachments import FileNotAcceptedError
 from app.services.payments import report_payment
 from app.services.tenant_actions import store_receipt_file
 from app.services.timeline import record_event
-
-
-class FileNotAcceptedError(Exception):
-    def __init__(self, reason: RejectReason) -> None:
-        super().__init__(reason.value)
-        self.reason = reason
 
 
 def upload(

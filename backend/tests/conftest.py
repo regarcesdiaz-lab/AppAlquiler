@@ -5,12 +5,15 @@ default). The database is created if missing and migrated to head once per sessi
 runs inside a transaction that is rolled back, so tests never see each other's data.
 
 APP_ENV is forced to "test" before the app is imported: same password algorithm (Argon2id),
-cheaper parameters, so the suite stays fast.
+cheaper parameters, so the suite stays fast. The portal and the automation are off, as in v1,
+whatever the local .env says: tests of those parts ask for ``full_automation``.
 """
 
 import os
 
 os.environ["APP_ENV"] = "test"
+os.environ["PORTAL_ENABLED"] = "false"
+os.environ["AUTOMATION_ENABLED"] = "false"
 
 import datetime as dt
 import sys
@@ -142,6 +145,21 @@ def storage(tmp_path) -> Iterator[LocalStorage]:
         yield local
     finally:
         set_storage(None)
+
+
+@pytest.fixture
+def portal_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "PORTAL_ENABLED", True)
+
+
+@pytest.fixture
+def automation_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "AUTOMATION_ENABLED", True)
+
+
+@pytest.fixture
+def full_automation(portal_enabled: None, automation_enabled: None) -> None:
+    """The tenant's portal, the central number and its assistant: off in v1, kept and tested."""
 
 
 @pytest.fixture

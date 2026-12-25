@@ -18,7 +18,6 @@ from app.models import (
     Lease,
     LedgerEntry,
     Message,
-    Payment,
     PaymentPromise,
     TimelineEvent,
     User,
@@ -35,6 +34,8 @@ from app.models.enums import (
 from app.services.auth import start_app_session
 from tests.api_utils import make_owner, make_portfolio, ok
 from tests.factories import add
+
+pytestmark = pytest.mark.usefixtures("full_automation")
 
 SD = ZoneInfo("America/Santo_Domingo")
 MONDAY_10AM = dt.datetime(2026, 11, 23, 10, 0, tzinfo=SD)
@@ -65,19 +66,13 @@ def test_home_counts_order_and_money(client: TestClient, db_session: Session, de
     result, headers = demo
     body = ok(client, "GET", "/v1/home", headers).json()
     assert body["period"] == period_of(local_today())
-    assert body["counts"] == {
-        "overdue": 1,
-        "pending_confirmation": 1,
-        "promise": 1,
-        "upcoming": 1,
-        "paid": 2,
-        "vacant": 1,
-    }
-    states = [row["state"] for row in body["rows"]]
-    order = ["overdue", "pending_confirmation", "promise", "upcoming", "paid", "vacant"]
-    assert states == sorted(states, key=order.index)
-    overdue = body["rows"][0]
-    assert overdue["in_grace"] is False and overdue["days_late"] == 12
+    assert set(body["counts"]) == {"overdue", "pending", "up_to_date", "vacant"}
+    assert sum(body["counts"].values()) == len(body["rows"])
+    states = [row["status"]["state"] for row in body["rows"]]
+    order = ["overdue", "pending", "up_to_date", "vacant"]
+    assert states == sorted(states, key=order.index) and set(states) == set(order)
+    pedro = next(r for r in body["rows"] if r["tenant_name"] == "Pedro Almonte")
+    assert pedro["status"]["state"] == "overdue" and pedro["status"]["days_late"] == 12
 
     period = body["period"]
     expected = db_session.scalar(
@@ -92,33 +87,20 @@ def test_home_counts_order_and_money(client: TestClient, db_session: Session, de
     )
     assert Decimal(body["expected"]) == expected
     assert Decimal("0") < Decimal(body["collected"]) <= Decimal(body["expected"])
-    assert len(body["inbox"]) == 3
-    assert [i["priority"] for i in body["inbox"]] == sorted(i["priority"] for i in body["inbox"])
 
 
 def test_home_filters_and_search(client: TestClient, db_session: Session, demo) -> None:
     _, headers = demo
     overdue = ok(client, "GET", "/v1/home?state=overdue", headers).json()["rows"]
-    assert [r["tenant_name"] for r in overdue] == ["Pedro Almonte"]
+    assert "Pedro Almonte" in [r["tenant_name"] for r in overdue]
+    assert {r["status"]["label"] for r in overdue} == {"Atrasado"}
     search = ok(client, "GET", "/v1/home?q=palmas", headers).json()["rows"]
     assert len(search) == 4 and {r["building_name"] for r in search} == {"Residencial Las Palmas"}
     by_phone = ok(client, "GET", "/v1/home?q=5550105", headers).json()["rows"]
     assert [r["tenant_name"] for r in by_phone] == ["Rosa Jiménez"]
     # Summary numbers ignore the list filters.
-    assert ok(client, "GET", "/v1/home?state=paid", headers).json()["counts"]["overdue"] == 1
-
-
-def test_home_marks_overdue_in_grace(client: TestClient, db_session: Session) -> None:
-    owner = make_owner(db_session)
-    portfolio = make_portfolio(db_session, owner.org)
-    portfolio.payment.status = PaymentStatus.REJECTED
-    lease = portfolio.lease
-    lease.due_day = max(1, local_today().day - 1)
-    if lease.due_day >= local_today().day:  # first of the month: nothing can be late yet
-        pytest.skip("needs a day after the 1st")
-    db_session.flush()
-    row = ok(client, "GET", "/v1/home?state=overdue", owner.headers).json()["rows"][0]
-    assert row["in_grace"] is True and row["days_late"] == 1
+    filtered = ok(client, "GET", "/v1/home?state=up_to_date", headers).json()
+    assert filtered["counts"] == ok(client, "GET", "/v1/home", headers).json()["counts"]
 
 
 # -- confirm / reject / cash -------------------------------------------------------------------
@@ -143,7 +125,7 @@ def test_confirm_payment_posts_ledger_resolves_inbox_and_cannot_repeat(
     again = client.post(f"/v1/payments/{p.payment.id}/confirm", headers=owner.headers)
     assert again.status_code == 409 and again.json()["detail"]["code"] == "payment_not_reported"
     detail = ok(client, "GET", f"/v1/leases/{p.lease.id}", owner.headers).json()
-    assert detail["status"]["state"] == "paid"
+    assert detail["status"]["state"] == "up_to_date"
 
 
 def test_confirming_the_full_balance_keeps_the_promise(
@@ -194,29 +176,6 @@ def test_reject_payment(client: TestClient, db_session: Session) -> None:
         )
         == 0
     )
-
-
-def test_record_cash_payment(client: TestClient, db_session: Session) -> None:
-    owner = make_owner(db_session)
-    p = make_portfolio(db_session, owner.org)
-    body = ok(
-        client,
-        "POST",
-        f"/v1/leases/{p.lease.id}/payments/cash",
-        owner.headers,
-        json={"amount": "10000.00", "paid_on": local_today().isoformat(), "note": "Recibo 15"},
-    ).json()
-    payment = db_session.get(Payment, body["payment_id"])
-    assert (
-        payment.status == PaymentStatus.CONFIRMED and payment.confirmed_by_user_id == owner.user.id
-    )
-    assert "payment.cash_recorded" in events(db_session, p.lease.id)
-    future = client.post(
-        f"/v1/leases/{p.lease.id}/payments/cash",
-        headers=owner.headers,
-        json={"amount": "1.00", "paid_on": (local_today() + dt.timedelta(days=2)).isoformat()},
-    )
-    assert future.status_code == 422
 
 
 # -- reminder now ------------------------------------------------------------------------------

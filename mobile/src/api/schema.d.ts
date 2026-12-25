@@ -353,6 +353,27 @@ export interface paths {
         patch: operations["updateBankAccount"];
         trace?: never;
     };
+    "/v1/settings/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Contact Settings
+         * @description The WhatsApp where the tenants write to the owner.
+         */
+        get: operations["getContactSettings"];
+        /** Update Contact Settings */
+        put: operations["updateContactSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/notices": {
         parameters: {
             query?: never;
@@ -555,23 +576,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/leases/{lease_id}/payments/cash": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record Cash Payment */
-        post: operations["recordCashPayment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/leases/{lease_id}/reminders": {
         parameters: {
             query?: never;
@@ -589,7 +593,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/leases/{lease_id}/portal-link": {
+    "/v1/leases/{lease_id}/whatsapp-link": {
         parameters: {
             query?: never;
             header?: never;
@@ -597,72 +601,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Portal Link
-         * @description The working link and its QR; made now if the lease has none.
+         * Get Whatsapp Link
+         * @description A chat with the owner's WhatsApp and a greeting ready to send, as a link and as a QR.
          */
-        get: operations["getPortalLink"];
+        get: operations["getWhatsAppLink"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/leases/{lease_id}/portal-link/regenerate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Regenerate Portal Link
-         * @description A new link; the previous one stops working right away.
-         */
-        post: operations["regeneratePortalLink"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/leases/{lease_id}/portal-link/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Revoke Portal Link
-         * @description Stop the link without replacing it. The next notice that needs one makes a new one.
-         */
-        post: operations["revokePortalLink"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/leases/{lease_id}/receipts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload Receipt
-         * @description A receipt the tenant sent to the owner's own WhatsApp. Reported, never confirmed here.
-         */
-        post: operations["uploadReceipt"];
         delete?: never;
         options?: never;
         head?: never;
@@ -680,9 +624,111 @@ export interface paths {
         put?: never;
         /**
          * Record Opt Out
-         * @description The tenant asked the owner to stop the notices. Only the tenant can turn them back on.
+         * @description The tenant asked the owner to stop the notices. They stop at once.
          */
         post: operations["recordOptOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/opt-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Opt In
+         * @description The way back after an opt-out, only because the tenant asked for it (rule 6).
+         */
+        post: operations["recordOptIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Payment
+         * @description A payment the owner checked. It is confirmed at once. ``Idempotency-Key``: one UUID per
+         *     form, sent again when the same tap is retried.
+         */
+        post: operations["recordPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/promises": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agree Payment Date
+         * @description The day the tenant agreed to pay. It replaces the previous agreement, if any.
+         */
+        post: operations["agreePaymentDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Attachments */
+        get: operations["listAttachments"];
+        put?: never;
+        /**
+         * Upload Attachment
+         * @description Only a file with its note: recording a payment is another action.
+         */
+        post: operations["uploadAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/attachments/{attachment_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Attachment
+         * @description Only for the signed-in owner of this organization, and never kept in a cache.
+         */
+        get: operations["downloadAttachment"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -740,23 +786,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/inbox/{inbox_item_id}/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resolve Inbox Item */
-        post: operations["resolveInboxItem"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/notices": {
         parameters: {
             query?: never;
@@ -785,6 +814,26 @@ export interface paths {
         put?: never;
         /** Mark Sent */
         post: operations["markNoticeSent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notices/{message_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Notice
+         * @description "Quitar de la lista": it was not sent, so it doesn't count for the limits.
+         */
+        post: operations["dismissNotice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -825,7 +874,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/payments/{payment_id}/confirm": {
+    "/v1/payments/{payment_id}/void": {
         parameters: {
             query?: never;
             header?: never;
@@ -834,25 +883,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm Payment */
-        post: operations["confirmPayment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/payments/{payment_id}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject Payment */
-        post: operations["rejectPayment"];
+        /**
+         * Void Payment
+         * @description The payment stays in the history as "Anulado"; a contrary movement cancels it.
+         */
+        post: operations["voidPayment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1001,10 +1036,13 @@ export interface components {
             /** Field */
             field?: string | null;
         };
-        /** AssistantIn */
+        /**
+         * AssistantIn
+         * @description Only the tone is used in v1. The name is kept for the automatic channel.
+         */
         AssistantIn: {
             /** Display Name */
-            display_name: string;
+            display_name?: string | null;
             tone: components["schemas"]["AssistantTone"];
         };
         /** AssistantOut */
@@ -1018,6 +1056,34 @@ export interface components {
          * @enum {string}
          */
         AssistantTone: "cordial" | "formal";
+        /** AttachmentOut */
+        AttachmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            type: components["schemas"]["DocumentType"];
+            /** Payment Id */
+            payment_id: string | null;
+            /** Note */
+            note: string | null;
+            /** Original Filename */
+            original_filename: string;
+            /** Content Type */
+            content_type: string;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            uploaded_at: string;
+        };
+        /**
+         * AttachmentType
+         * @description What the owner can choose: comprobante, contrato, estado del apartamento, otro.
+         * @enum {string}
+         */
+        AttachmentType: "receipt" | "lease_contract" | "unit_condition" | "other";
         /**
          * AuthOut
          * @description App: access + refresh tokens. Web: the session goes in an httpOnly cookie and the CSRF
@@ -1049,6 +1115,8 @@ export interface components {
         };
         /** BankAccountIn */
         BankAccountIn: {
+            /** Current Password */
+            current_password?: string | null;
             /** Bank Name */
             bank_name: string;
             account_type: components["schemas"]["AccountType"];
@@ -1080,6 +1148,8 @@ export interface components {
         };
         /** BankAccountUpdate */
         BankAccountUpdate: {
+            /** Current Password */
+            current_password?: string | null;
             /** Bank Name */
             bank_name?: string | null;
             account_type?: components["schemas"]["AccountType"] | null;
@@ -1102,17 +1172,15 @@ export interface components {
             /** File */
             file: string;
         };
-        /** Body_uploadReceipt */
-        Body_uploadReceipt: {
+        /** Body_uploadAttachment */
+        Body_uploadAttachment: {
             /** File */
             file: string;
-            /** Amount */
-            amount: number | string;
-            /**
-             * Paid On
-             * Format: date
-             */
-            paid_on: string;
+            type: components["schemas"]["AttachmentType"];
+            /** Note */
+            note?: string | null;
+            /** Payment Id */
+            payment_id?: string | null;
         };
         /** BuildingIn */
         BuildingIn: {
@@ -1145,33 +1213,6 @@ export interface components {
             /** Address */
             address?: string | null;
         };
-        /** CashPaymentIn */
-        CashPaymentIn: {
-            /** Amount */
-            amount: number | string;
-            /**
-             * Paid On
-             * Format: date
-             */
-            paid_on: string;
-            /** Note */
-            note?: string | null;
-        };
-        /** CashPaymentOut */
-        CashPaymentOut: {
-            /**
-             * Payment Id
-             * Format: uuid
-             */
-            payment_id: string;
-            /** Amount */
-            amount: string;
-            /**
-             * Paid On
-             * Format: date
-             */
-            paid_on: string;
-        };
         /**
          * ClientType
          * @description Which client signs in: the mobile app (bearer tokens) or the web panel (cookie).
@@ -1182,7 +1223,7 @@ export interface components {
          * ConsentMethod
          * @enum {string}
          */
-        ConsentMethod: "contract_clause" | "whatsapp_reply" | "portal";
+        ConsentMethod: "contract_clause" | "whatsapp_reply" | "portal" | "owner_recorded";
         /** ConsentOut */
         ConsentOut: {
             method: components["schemas"]["ConsentMethod"];
@@ -1193,6 +1234,25 @@ export interface components {
             granted_at: string;
             /** Revoked At */
             revoked_at: string | null;
+        };
+        /**
+         * ContactSettingsIn
+         * @description ``null`` goes back to the owner's own WhatsApp.
+         */
+        ContactSettingsIn: {
+            /** Current Password */
+            current_password?: string | null;
+            /** Contact Phone */
+            contact_phone: string | null;
+        };
+        /** ContactSettingsOut */
+        ContactSettingsOut: {
+            /** Contact Phone */
+            contact_phone: string | null;
+            /** Owner Phone */
+            owner_phone: string | null;
+            /** Effective Phone */
+            effective_phone: string | null;
         };
         /** DeviceIn */
         DeviceIn: {
@@ -1221,6 +1281,11 @@ export interface components {
          * @enum {string}
          */
         DevicePlatform: "ios" | "android";
+        /**
+         * DocumentType
+         * @enum {string}
+         */
+        DocumentType: "lease_contract" | "id_card" | "receipt" | "unit_condition" | "other";
         /** ErrorDetail */
         ErrorDetail: {
             /** Code */
@@ -1266,10 +1331,7 @@ export interface components {
             /** Collected */
             collected: string;
             counts: components["schemas"]["StateCounts"];
-            /** Notices Today */
-            notices_today: number;
-            /** Inbox */
-            inbox: components["schemas"]["InboxItemOut"][];
+            today: components["schemas"]["TodayOut"];
             /** Rows */
             rows: components["schemas"]["HomeRowOut"][];
         };
@@ -1296,13 +1358,7 @@ export interface components {
             tenant_phone: string | null;
             /** Rent Amount */
             rent_amount: string | null;
-            state: components["schemas"]["TenantState"];
-            /** In Grace */
-            in_grace: boolean;
-            /** Amount Due */
-            amount_due: string;
-            /** Days Late */
-            days_late: number;
+            status: components["schemas"]["StatusOut"];
             /** Next Due On */
             next_due_on: string | null;
         };
@@ -1373,21 +1429,10 @@ export interface components {
             created_at: string;
         };
         /**
-         * InboxItemStatus
-         * @enum {string}
-         */
-        InboxItemStatus: "open" | "resolved" | "dismissed";
-        /**
          * InboxItemType
          * @enum {string}
          */
         InboxItemType: "payment_to_confirm" | "payment_unmatched" | "promise_to_approve" | "promise_broken" | "issue_reported" | "tenant_message" | "consent_revoked" | "notice_ready" | "receipt_to_review" | "overdue_escalation";
-        /** InboxResolveIn */
-        InboxResolveIn: {
-            status: components["schemas"]["InboxItemStatus"];
-            /** Note */
-            note?: string | null;
-        };
         /**
          * LateFeeFrequency
          * @enum {string}
@@ -1530,6 +1575,7 @@ export interface components {
             end_date: string | null;
             /** Is Active */
             is_active: boolean;
+            status: components["schemas"]["StatusOut"] | null;
             /** Tenant Name */
             tenant_name: string;
             /** Tenant Phone */
@@ -1589,8 +1635,13 @@ export interface components {
             /** Device Label */
             device_label?: string | null;
         };
-        /** MeUpdate */
+        /**
+         * MeUpdate
+         * @description ``current_password`` only matters when the phone changes.
+         */
         MeUpdate: {
+            /** Current Password */
+            current_password?: string | null;
             /** Full Name */
             full_name?: string | null;
             /** Whatsapp Phone */
@@ -1700,6 +1751,24 @@ export interface components {
             /** Done */
             done: boolean;
         };
+        /**
+         * OptInIn
+         * @description "Me pidió volver a recibirlos": the owner says when the tenant asked for it.
+         */
+        OptInIn: {
+            /**
+             * Confirmed
+             * @constant
+             */
+            confirmed: true;
+            /**
+             * Asked On
+             * Format: date
+             */
+            asked_on: string;
+            /** Note */
+            note?: string | null;
+        };
         /** OrganizationOut */
         OrganizationOut: {
             /**
@@ -1736,15 +1805,31 @@ export interface components {
             /** New Password */
             new_password: string;
         };
-        /** PaymentActionOut */
-        PaymentActionOut: {
+        /** PaymentIn */
+        PaymentIn: {
+            /** Amount */
+            amount: number | string;
             /**
-             * Id
-             * Format: uuid
+             * Paid On
+             * Format: date
              */
-            id: string;
-            status: components["schemas"]["PaymentStatus"];
+            paid_on: string;
+            method: components["schemas"]["PaymentMethod"];
+            /** Reference */
+            reference?: string | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
         };
+        /**
+         * PaymentMethod
+         * @enum {string}
+         */
+        PaymentMethod: "transfer" | "cash" | "deposit" | "other";
         /** PaymentOut */
         PaymentOut: {
             /**
@@ -1772,12 +1857,19 @@ export interface components {
             paid_on: string;
             status: components["schemas"]["PaymentStatus"];
             source: components["schemas"]["PaymentSource"];
+            method: components["schemas"]["PaymentMethod"] | null;
             /** Bank */
             bank: string | null;
             /** Reference */
             reference: string | null;
+            /** Note */
+            note: string | null;
             /** Confirmed At */
             confirmed_at: string | null;
+            /** Voided At */
+            voided_at: string | null;
+            /** Void Reason */
+            void_reason: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1793,16 +1885,54 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** PaymentRecordedOut */
+        PaymentRecordedOut: {
+            /**
+             * Payment Id
+             * Format: uuid
+             */
+            payment_id: string;
+            /** Amount */
+            amount: string;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            method: components["schemas"]["PaymentMethod"];
+            /** Reference */
+            reference: string | null;
+            /** Note */
+            note: string | null;
+            status: components["schemas"]["PaymentStatus"];
+            lease_status: components["schemas"]["StatusOut"];
+        };
         /**
          * PaymentSource
          * @enum {string}
          */
-        PaymentSource: "whatsapp_receipt" | "manual_cash" | "card_link" | "owner_upload";
+        PaymentSource: "owner_recorded" | "whatsapp_receipt" | "card_link" | "owner_upload";
         /**
          * PaymentStatus
          * @enum {string}
          */
-        PaymentStatus: "reported" | "confirmed" | "rejected";
+        PaymentStatus: "reported" | "confirmed" | "rejected" | "voided";
+        /** PaymentVoidedOut */
+        PaymentVoidedOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["PaymentStatus"];
+            /**
+             * Voided At
+             * Format: date-time
+             */
+            voided_at: string;
+            /** Void Reason */
+            void_reason: string;
+        };
         /** PeriodBalanceOut */
         PeriodBalanceOut: {
             /** Period */
@@ -1832,20 +1962,6 @@ export interface components {
         PortalAnswer: {
             /** Message */
             message: string;
-        };
-        /** PortalLinkOut */
-        PortalLinkOut: {
-            /** Url */
-            url: string;
-            /** Qr Png */
-            qr_png: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Last Opened At */
-            last_opened_at: string | null;
         };
         /** PortalMessageIn */
         PortalMessageIn: {
@@ -1929,11 +2045,31 @@ export interface components {
              */
             paid_on: string;
         };
+        /** PromiseCreatedOut */
+        PromiseCreatedOut: {
+            promise: components["schemas"]["PromiseOut"];
+            lease_status: components["schemas"]["StatusOut"];
+        };
         /**
          * PromiseCreator
          * @enum {string}
          */
         PromiseCreator: "tenant" | "owner" | "agent";
+        /** PromiseIn */
+        PromiseIn: {
+            /**
+             * Promised Date
+             * Format: date
+             */
+            promised_date: string;
+            /** Note */
+            note?: string | null;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
         /** PromiseOut */
         PromiseOut: {
             /**
@@ -1948,6 +2084,8 @@ export interface components {
             promised_date: string;
             /** Amount */
             amount: string | null;
+            /** Note */
+            note: string | null;
             created_by: components["schemas"]["PromiseCreator"];
         };
         /** PunctualityMonth */
@@ -1984,11 +2122,6 @@ export interface components {
             client: components["schemas"]["ClientType"];
             /** Device Label */
             device_label?: string | null;
-        };
-        /** RejectIn */
-        RejectIn: {
-            /** Reason */
-            reason: string;
         };
         /** ReminderBlockedDetail */
         ReminderBlockedDetail: {
@@ -2113,6 +2246,15 @@ export interface components {
          * @enum {string}
          */
         RuleTemplate: "flexible" | "standard" | "strict";
+        /**
+         * SensitiveIn
+         * @description Changes where the tenants send their money or their messages: it needs the current
+         *     password, unless the owner signed in within the last 15 minutes.
+         */
+        SensitiveIn: {
+            /** Current Password */
+            current_password?: string | null;
+        };
         /** SessionOut */
         SessionOut: {
             user: components["schemas"]["UserOut"];
@@ -2128,40 +2270,35 @@ export interface components {
              */
             overdue: number;
             /**
-             * Pending Confirmation
+             * Pending
              * @default 0
              */
-            pending_confirmation: number;
+            pending: number;
             /**
-             * Promise
+             * Up To Date
              * @default 0
              */
-            promise: number;
-            /**
-             * Upcoming
-             * @default 0
-             */
-            upcoming: number;
-            /**
-             * Paid
-             * @default 0
-             */
-            paid: number;
+            up_to_date: number;
             /**
              * Vacant
              * @default 0
              */
             vacant: number;
         };
-        /** StatusOut */
+        /**
+         * StatusOut
+         * @description What the owner sees: the state, its label and the detail that goes next to it.
+         */
         StatusOut: {
-            state: components["schemas"]["TenantState"];
+            state: components["schemas"]["VisibleState"];
+            /** Label */
+            label: string;
+            /** Detail */
+            detail: string | null;
             /** Amount Due */
             amount_due: string;
             /** Days Late */
             days_late: number;
-            /** In Grace */
-            in_grace: boolean;
         };
         /** TenantIn */
         TenantIn: {
@@ -2236,6 +2373,43 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** TodayItemOut */
+        TodayItemOut: {
+            /**
+             * Lease Id
+             * Format: uuid
+             */
+            lease_id: string;
+            /** Tenant Name */
+            tenant_name: string;
+            /** Apartment */
+            apartment: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount Due */
+            amount_due: string;
+        };
+        /**
+         * TodayOut
+         * @description What to do today: it replaces the old list of pending items.
+         */
+        TodayOut: {
+            /** Total */
+            total: number;
+            /** Notices */
+            notices: components["schemas"]["NoticeOut"][];
+            /** Agreed Dates */
+            agreed_dates: components["schemas"]["TodayItemOut"][];
+            /** Leases Ending */
+            leases_ending: components["schemas"]["TodayItemOut"][];
+            /** Long Overdue */
+            long_overdue: components["schemas"]["TodayItemOut"][];
+        };
         /** UnitIn */
         UnitIn: {
             /** Building Id */
@@ -2269,22 +2443,6 @@ export interface components {
             code?: string | null;
             /** Address */
             address?: string | null;
-        };
-        /** UploadedReceiptOut */
-        UploadedReceiptOut: {
-            /**
-             * Payment Id
-             * Format: uuid
-             */
-            payment_id: string;
-            status: components["schemas"]["PaymentStatus"];
-            /** Amount */
-            amount: string;
-            /**
-             * Paid On
-             * Format: date
-             */
-            paid_on: string;
         };
         /** UserOut */
         UserOut: {
@@ -2320,6 +2478,28 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * VisibleState
+         * @enum {string}
+         */
+        VisibleState: "overdue" | "pending" | "up_to_date" | "vacant";
+        /** VoidIn */
+        VoidIn: {
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * WhatsAppLinkOut
+         * @description Opens a chat with the owner. No token, balance, amount or id in it.
+         */
+        WhatsAppLinkOut: {
+            /** Url */
+            url: string;
+            /** Text */
+            text: string;
+            /** Qr Png */
+            qr_png: string;
         };
     };
     responses: never;
@@ -2768,6 +2948,15 @@ export interface operations {
             };
             /** @description Not signed in */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3405,6 +3594,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not found (or belongs to another organization) */
             404: {
                 headers: {
@@ -3443,7 +3641,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SensitiveIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {
@@ -3454,6 +3656,15 @@ export interface operations {
             };
             /** @description Not signed in */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3514,6 +3725,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not found (or belongs to another organization) */
             404: {
                 headers: {
@@ -3525,6 +3745,104 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getContactSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactSettingsOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateContactSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactSettingsOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4786,59 +5104,6 @@ export interface operations {
             };
         };
     };
-    recordCashPayment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                lease_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CashPaymentIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CashPaymentOut"];
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not found (or belongs to another organization) */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     sendReminderNow: {
         parameters: {
             query?: never;
@@ -4897,7 +5162,7 @@ export interface operations {
             };
         };
     };
-    getPortalLink: {
+    getWhatsAppLink: {
         parameters: {
             query?: never;
             header?: never;
@@ -4914,7 +5179,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PortalLinkOut"];
+                    "application/json": components["schemas"]["WhatsAppLinkOut"];
                 };
             };
             /** @description Not signed in */
@@ -4955,65 +5220,7 @@ export interface operations {
             };
         };
     };
-    regeneratePortalLink: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                lease_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PortalLinkOut"];
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not found (or belongs to another organization) */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    revokePortalLink: {
+    recordOptOut: {
         parameters: {
             query?: never;
             header?: never;
@@ -5060,7 +5267,7 @@ export interface operations {
             };
         };
     };
-    uploadReceipt: {
+    recordOptIn: {
         parameters: {
             query?: never;
             header?: never;
@@ -5071,7 +5278,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_uploadReceipt"];
+                "application/json": components["schemas"]["OptInIn"];
             };
         };
         responses: {
@@ -5081,7 +5288,253 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UploadedReceiptOut"];
+                    "application/json": components["schemas"]["ConsentOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recordPayment: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentIn"];
+            };
+        };
+        responses: {
+            /** @description Already recorded with this key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecordedOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRecordedOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description possible_duplicate, idempotency_conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agreePaymentDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromiseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromiseCreatedOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description extension_over_limit, nothing_owed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listAttachments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentOut"][];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    uploadAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_uploadAttachment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentOut"];
                 };
             };
             /** @description Not signed in */
@@ -5122,23 +5575,26 @@ export interface operations {
             };
         };
     };
-    recordOptOut: {
+    downloadAttachment: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 lease_id: string;
+                attachment_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
-            204: {
+            /** @description The file */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/octet-stream": unknown;
+                };
             };
             /** @description Not signed in */
             401: {
@@ -5272,7 +5728,7 @@ export interface operations {
     getHome: {
         parameters: {
             query?: {
-                state?: components["schemas"]["TenantState"] | null;
+                state?: components["schemas"]["VisibleState"] | null;
                 building_id?: string | null;
                 q?: string | null;
             };
@@ -5302,68 +5758,6 @@ export interface operations {
             };
             /** @description Not found (or belongs to another organization) */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    resolveInboxItem: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                inbox_item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InboxResolveIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InboxItemOut"];
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not found (or belongs to another organization) */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5439,6 +5833,62 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NoticeSentOut"];
                 };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismissNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not signed in */
             401: {
@@ -5588,65 +6038,7 @@ export interface operations {
             };
         };
     };
-    confirmPayment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                payment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentActionOut"];
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not found (or belongs to another organization) */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    rejectPayment: {
+    voidPayment: {
         parameters: {
             query?: never;
             header?: never;
@@ -5657,7 +6049,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RejectIn"];
+                "application/json": components["schemas"]["VoidIn"];
             };
         };
         responses: {
@@ -5667,7 +6059,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaymentActionOut"];
+                    "application/json": components["schemas"]["PaymentVoidedOut"];
                 };
             };
             /** @description Not signed in */

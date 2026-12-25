@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -138,13 +139,15 @@ def test_deposit_within_two_months_has_no_warning(client: TestClient, db_session
     assert body["warnings"] == []
 
 
+@pytest.mark.usefixtures("automation_enabled")
 def test_lease_detail_has_balance_status_punctuality_and_pending_action(
     client: TestClient, db_session: Session
 ) -> None:
     owner = make_owner(db_session)
     portfolio = make_portfolio(db_session, owner.org)
     body = ok(client, "GET", f"/v1/leases/{portfolio.lease.id}", owner.headers).json()
-    assert body["status"]["state"] == "pending_confirmation"
+    assert body["status"]["state"] in {"pending", "overdue"}  # it depends on today's date
+    assert Decimal(body["status"]["amount_due"]) == Decimal("25000.00")
     assert Decimal(body["balance"]["total"]) == Decimal("25000.00")
     assert len(body["punctuality"]["months"]) == 12
     assert body["pending_action"]["id"] == str(portfolio.inbox_item.id)

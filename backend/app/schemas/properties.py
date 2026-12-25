@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.domain.status import TenantState
+from app.domain.visible_status import VisibleState, VisibleStatus
 from app.models.enums import ActorType, ConsentMethod, InboxItemType, PromiseCreator
 from app.schemas.common import (
     ApiModel,
@@ -21,7 +21,7 @@ from app.schemas.common import (
 
 DEFAULT_CONSENT_EVIDENCE = (
     "El contrato incluye una cláusula en la que el inquilino acepta recibir recordatorios de "
-    "pago y recibos por WhatsApp. Puede darse de baja respondiendo BAJA."
+    "pago y recibos por WhatsApp. Puede pedir en cualquier momento no recibirlos más."
 )
 
 
@@ -161,7 +161,23 @@ class LeaseOut(ApiModel):
     is_active: bool
 
 
+class StatusOut(ApiModel):
+    """What the owner sees: the state, its label and the detail that goes next to it."""
+
+    state: VisibleState
+    label: str
+    detail: str | None
+    amount_due: Decimal
+    days_late: int
+
+    @classmethod
+    def of(cls, status: VisibleStatus) -> "StatusOut":
+        return cls.model_validate(status)
+
+
 class LeaseSummary(LeaseOut):
+    # None when the contract ended.
+    status: StatusOut | None
     tenant_name: str
     tenant_phone: str
     unit_code: str
@@ -172,13 +188,6 @@ class LeaseSummary(LeaseOut):
 class LeaseWriteOut(BaseModel):
     lease: LeaseOut
     warnings: list[ApiWarning] = []
-
-
-class StatusOut(BaseModel):
-    state: TenantState
-    amount_due: Decimal
-    days_late: int
-    in_grace: bool
 
 
 class PeriodBalanceOut(BaseModel):
@@ -227,6 +236,7 @@ class PromiseOut(ApiModel):
     id: uuid.UUID
     promised_date: dt.date
     amount: Decimal | None
+    note: str | None
     created_by: PromiseCreator
 
 

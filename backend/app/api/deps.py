@@ -30,11 +30,28 @@ from app.core.security import (
     verify_password,
 )
 from app.core.timezone import utc_now
-from app.models import RefreshToken, User, UserSession
+from app.models import Lease, RefreshToken, User, UserSession
 from app.models.enums import AuthMethod
 from app.services.auth import session_cookie_name
 
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+def portal_on() -> None:
+    """Routes of the tenant's portal: they don't exist while PORTAL_ENABLED is false."""
+    if not get_settings().PORTAL_ENABLED:
+        raise not_found()
+
+
+def automation_on() -> None:
+    """Routes that only make sense with inbound messages (AUTOMATION_ENABLED)."""
+    if not get_settings().AUTOMATION_ENABLED:
+        raise not_found()
+
+
+# As a route dependency they run before the sign-in, so a route that is off always answers 404.
+PORTAL_ONLY = [Depends(portal_on)]
+AUTOMATION_ONLY = [Depends(automation_on)]
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 LAST_SEEN_RESOLUTION = dt.timedelta(hours=1)
@@ -162,6 +179,15 @@ def require_recent_auth(auth: AuthContext, password: str | None) -> None:
         "reauthentication_required",
         "Por seguridad, escribe tu contraseña o vuelve a entrar con un enlace a tu correo.",
     )
+
+
+def is_first_run(db: Session, org_id: uuid.UUID) -> bool:
+    """No contract yet, so there is no tenant who could get wrong payment details.
+
+    Then the first bank account and the first phone don't ask for the password again, however
+    long the owner takes with the first steps.
+    """
+    return db.scalar(select(Lease.id).where(Lease.organization_id == org_id).limit(1)) is None
 
 
 def get_owned[T](

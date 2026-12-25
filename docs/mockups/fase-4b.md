@@ -1,5 +1,7 @@
 # Maquetas de la fase 4B: pantallas del propietario
 
+> **Superado en parte por la fase 4D (diciembre 2026).** En v1 el inquilino habla con el dueño por el WhatsApp del dueño, y el dueño registra los pagos. Ya no aplican: el enlace y QR del portal, "Subir comprobante" que crea un pago, confirmar o rechazar pagos, los pendientes y el modo automático. `notices_today` ahora es `today` en `GET /v1/home`. Siguen valiendo "Avisos de hoy", "Recordar ahora" y las reglas del modo asistido. Lo actual está en el [README](../../README.md).
+
 Referencia para la fase de la app. La API ya existe y está probada; aquí se define cómo se ve y qué dice cada pantalla. Colores, tipografía y componentes: [BRAND.md](../BRAND.md).
 
 El **portal del inquilino** no está aquí porque ya está construido (`mobile/src/portal/`). Mientras la app no tenga estas pantallas, el modo asistido se prueba en `/dev/whatsapp`.

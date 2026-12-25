@@ -1,6 +1,7 @@
 """Helpers for API tests: signed-in owners and a small portfolio per organization."""
 
 import datetime as dt
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -153,3 +154,10 @@ def ok(client: TestClient, method: str, url: str, headers: dict, **kwargs):
     response = client.request(method, url, headers=headers, **kwargs)
     assert response.status_code < 300, response.text
     return response
+
+
+def record_payment(client: TestClient, owner: Owner, lease: Lease, key=None, **data):
+    """ "Registrar pago", as the app sends it. Returns the raw response."""
+    body = {"amount": "25000.00", "paid_on": "2026-11-23", "method": "transfer", **data}
+    headers = {**owner.headers, "Idempotency-Key": str(key or uuid.uuid4())}
+    return client.post(f"/v1/leases/{lease.id}/payments", headers=headers, json=body)

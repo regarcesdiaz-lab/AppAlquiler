@@ -19,7 +19,7 @@ from app.models import (
     Unit,
     User,
 )
-from app.models.enums import ActorType, LedgerEntryType, NoticeChannel, PaymentSource
+from app.models.enums import ActorType, LedgerEntryType, NoticeChannel, PaymentMethod, PaymentSource
 
 _counter = itertools.count(1)
 
@@ -112,7 +112,8 @@ def make_payment(db: Session, lease: Lease, **kwargs: Any) -> Payment:
             lease_id=lease.id,
             amount=kwargs.pop("amount", lease.rent_amount),
             paid_on=kwargs.pop("paid_on", dt.date(2026, 11, 1)),
-            source=kwargs.pop("source", PaymentSource.MANUAL_CASH),
+            source=kwargs.pop("source", PaymentSource.OWNER_RECORDED),
+            method=kwargs.pop("method", PaymentMethod.CASH),
             **kwargs,
         ),
     )

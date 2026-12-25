@@ -19,6 +19,8 @@ from tests.api_utils import make_owner, make_portfolio
 from tests.factories import add
 from tests.whatsapp_utils import load_fixture
 
+pytestmark = pytest.mark.usefixtures("full_automation")
+
 SD = ZoneInfo("America/Santo_Domingo")
 MONDAY_10AM = dt.datetime(2026, 11, 23, 10, 0, tzinfo=SD)
 SECRET = "test-app-secret"

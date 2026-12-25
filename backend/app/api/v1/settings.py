@@ -1,5 +1,8 @@
-"""Ajustes: the default rule set, the assistant persona and bank accounts (also used by
-onboarding)."""
+"""Ajustes: the default rule set, the tone of the messages, the contact phone and bank accounts
+(also used by onboarding).
+
+The accounts and the phone go out in every notice, so changing them asks for the password again
+(``require_recent_auth``): somebody with the owner's unlocked phone could redirect the rents."""
 
 import uuid
 from typing import Any
@@ -10,25 +13,35 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import CurrentAuth, DbSession, get_owned
+from app.api.deps import (
+    CurrentAuth,
+    DbSession,
+    get_owned,
+    is_first_run,
+    require_recent_auth,
+)
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, conflict, not_found
 from app.core.config import get_settings
 from app.domain.rule_templates import PRESETS, RuleTemplate
 from app.models import AssistantProfile, BankAccount, Organization, RuleSet
 from app.models.enums import NoticeChannel
+from app.schemas.common import SensitiveIn
 from app.schemas.settings import (
     AssistantIn,
     AssistantOut,
     BankAccountIn,
     BankAccountOut,
     BankAccountUpdate,
+    ContactSettingsIn,
+    ContactSettingsOut,
     NoticeSettingsIn,
     NoticeSettingsOut,
     RuleSetOut,
     RuleSetUpdate,
     RuleSetValues,
 )
-from app.services.messaging import notice_channel
+from app.services.contact_link import contact_phone, default_phone
+from app.services.messaging import DEFAULT_ASSISTANT_NAME, notice_channel
 from app.services.timeline import record_event
 
 router = APIRouter(prefix="/settings", tags=["settings"], responses=COMMON_RESPONSES)
@@ -140,10 +153,14 @@ def update_assistant(data: AssistantIn, auth: CurrentAuth, db: DbSession) -> Ass
         select(AssistantProfile).where(AssistantProfile.organization_id == auth.org_id)
     )
     if profile is None:
-        profile = AssistantProfile(organization_id=auth.org_id, **data.model_dump())
+        profile = AssistantProfile(
+            organization_id=auth.org_id,
+            display_name=data.display_name or DEFAULT_ASSISTANT_NAME,
+            tone=data.tone,
+        )
         db.add(profile)
     else:
-        profile.display_name = data.display_name
+        profile.display_name = data.display_name or profile.display_name
         profile.tone = data.tone
     db.flush()
     record_event(
@@ -151,7 +168,7 @@ def update_assistant(data: AssistantIn, auth: CurrentAuth, db: DbSession) -> Ass
         auth.org_id,
         "assistant.updated",
         user_id=auth.user.id,
-        display_name=data.display_name,
+        display_name=profile.display_name,
         tone=data.tone.value,
     )
     db.commit()
@@ -178,10 +195,16 @@ def _bank_conflict() -> Exception:
     response_model=BankAccountOut,
     status_code=status.HTTP_201_CREATED,
     operation_id="createBankAccount",
-    responses={409: {"model": ErrorResponse}},
+    responses={403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
 def create_bank_account(data: BankAccountIn, auth: CurrentAuth, db: DbSession) -> BankAccountOut:
-    account = BankAccount(organization_id=auth.org_id, **data.model_dump())
+    # Counting the deleted ones: deleting an account must not open this door again.
+    any_account = select(BankAccount.id).where(BankAccount.organization_id == auth.org_id)
+    if not is_first_run(db, auth.org_id) or db.scalar(any_account.limit(1)) is not None:
+        require_recent_auth(auth, data.current_password)
+    account = BankAccount(
+        organization_id=auth.org_id, **data.model_dump(exclude={"current_password"})
+    )
     db.add(account)
     try:
         db.flush()
@@ -204,13 +227,14 @@ def create_bank_account(data: BankAccountIn, auth: CurrentAuth, db: DbSession) -
     "/bank-accounts/{bank_account_id}",
     response_model=BankAccountOut,
     operation_id="updateBankAccount",
-    responses={409: {"model": ErrorResponse}},
+    responses={403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
 def update_bank_account(
     bank_account_id: uuid.UUID, data: BankAccountUpdate, auth: CurrentAuth, db: DbSession
 ) -> BankAccountOut:
     account = get_owned(db, BankAccount, bank_account_id, auth.org_id)
-    changes = data.model_dump(exclude_unset=True)
+    require_recent_auth(auth, data.current_password)
+    changes = data.model_dump(exclude_unset=True, exclude={"current_password"})
     for field, value in changes.items():
         if value is None and field != "alias":
             continue
@@ -236,10 +260,17 @@ def update_bank_account(
     "/bank-accounts/{bank_account_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     operation_id="deleteBankAccount",
+    responses={403: {"model": ErrorResponse}},
 )
-def delete_bank_account(bank_account_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> Response:
+def delete_bank_account(
+    bank_account_id: uuid.UUID,
+    auth: CurrentAuth,
+    db: DbSession,
+    data: SensitiveIn | None = None,
+) -> Response:
     """Deactivates the account: payments may still point at it."""
     account = get_owned(db, BankAccount, bank_account_id, auth.org_id)
+    require_recent_auth(auth, data.current_password if data else None)
     account.is_active = False
     record_event(
         db,
@@ -250,6 +281,43 @@ def delete_bank_account(bank_account_id: uuid.UUID, auth: CurrentAuth, db: DbSes
     )
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _contact_out(db: DbSession, org: Organization) -> ContactSettingsOut:
+    return ContactSettingsOut(
+        contact_phone=org.contact_phone,
+        owner_phone=default_phone(db, org),
+        effective_phone=contact_phone(db, org),
+    )
+
+
+@router.get("/contact", response_model=ContactSettingsOut, operation_id="getContactSettings")
+def get_contact_settings(auth: CurrentAuth, db: DbSession) -> ContactSettingsOut:
+    """The WhatsApp where the tenants write to the owner."""
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
+    return _contact_out(db, org)
+
+
+@router.put(
+    "/contact",
+    response_model=ContactSettingsOut,
+    operation_id="updateContactSettings",
+    responses={403: {"model": ErrorResponse}},
+)
+def update_contact_settings(
+    data: ContactSettingsIn, auth: CurrentAuth, db: DbSession
+) -> ContactSettingsOut:
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
+    if org.contact_phone != data.contact_phone:
+        if contact_phone(db, org) is not None or not is_first_run(db, org.id):
+            require_recent_auth(auth, data.current_password)
+        org.contact_phone = data.contact_phone
+        # The numbers stay out of the timeline: only that it changed, and when.
+        record_event(db, org.id, "settings.contact_phone_changed", user_id=auth.user.id)
+    db.commit()
+    return _contact_out(db, org)
 
 
 def _notices_out(org: Organization) -> NoticeSettingsOut:

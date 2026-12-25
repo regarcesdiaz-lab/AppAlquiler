@@ -517,6 +517,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict",
             "content": {
@@ -1245,6 +1255,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -1328,6 +1348,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -1369,6 +1399,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SensitiveIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -1385,6 +1432,127 @@
           },
           "404": {
             "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/settings/contact": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Contact Settings",
+        "description": "The WhatsApp where the tenants write to the owner.",
+        "operationId": "getContactSettings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactSettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Update Contact Settings",
+        "operationId": "updateContactSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactSettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -3041,79 +3209,6 @@
         }
       }
     },
-    "/v1/leases/{lease_id}/payments/cash": {
-      "post": {
-        "tags": [
-          "leases"
-        ],
-        "summary": "Record Cash Payment",
-        "operationId": "recordCashPayment",
-        "parameters": [
-          {
-            "name": "lease_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Lease Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CashPaymentIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CashPaymentOut"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (or belongs to another organization)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/leases/{lease_id}/reminders": {
       "post": {
         "tags": [
@@ -3187,14 +3282,14 @@
         }
       }
     },
-    "/v1/leases/{lease_id}/portal-link": {
+    "/v1/leases/{lease_id}/whatsapp-link": {
       "get": {
         "tags": [
           "leases"
         ],
-        "summary": "Get Portal Link",
-        "description": "The working link and its QR; made now if the lease has none.",
-        "operationId": "getPortalLink",
+        "summary": "Get Whatsapp Link",
+        "description": "A chat with the owner's WhatsApp and a greeting ready to send, as a link and as a QR.",
+        "operationId": "getWhatsAppLink",
         "parameters": [
           {
             "name": "lease_id",
@@ -3213,7 +3308,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PortalLinkOut"
+                  "$ref": "#/components/schemas/WhatsAppLinkOut"
                 }
               }
             }
@@ -3261,88 +3356,14 @@
         }
       }
     },
-    "/v1/leases/{lease_id}/portal-link/regenerate": {
+    "/v1/leases/{lease_id}/opt-out": {
       "post": {
         "tags": [
           "leases"
         ],
-        "summary": "Regenerate Portal Link",
-        "description": "A new link; the previous one stops working right away.",
-        "operationId": "regeneratePortalLink",
-        "parameters": [
-          {
-            "name": "lease_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Lease Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PortalLinkOut"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (or belongs to another organization)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/leases/{lease_id}/portal-link/revoke": {
-      "post": {
-        "tags": [
-          "leases"
-        ],
-        "summary": "Revoke Portal Link",
-        "description": "Stop the link without replacing it. The next notice that needs one makes a new one.",
-        "operationId": "revokePortalLink",
+        "summary": "Record Opt Out",
+        "description": "The tenant asked the owner to stop the notices. They stop at once.",
+        "operationId": "recordOptOut",
         "parameters": [
           {
             "name": "lease_id",
@@ -3392,14 +3413,286 @@
         }
       }
     },
-    "/v1/leases/{lease_id}/receipts": {
+    "/v1/leases/{lease_id}/opt-in": {
       "post": {
         "tags": [
           "leases"
         ],
-        "summary": "Upload Receipt",
-        "description": "A receipt the tenant sent to the owner's own WhatsApp. Reported, never confirmed here.",
-        "operationId": "uploadReceipt",
+        "summary": "Record Opt In",
+        "description": "The way back after an opt-out, only because the tenant asked for it (rule 6).",
+        "operationId": "recordOptIn",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptInIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/payments": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Record Payment",
+        "description": "A payment the owner checked. It is confirmed at once. ``Idempotency-Key``: one UUID per\nform, sent again when the same tap is retried.",
+        "operationId": "recordPayment",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRecordedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Already recorded with this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRecordedOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "possible_duplicate, idempotency_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/promises": {
+      "post": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Agree Payment Date",
+        "description": "The day the tenant agreed to pay. It replaces the previous agreement, if any.",
+        "operationId": "agreePaymentDate",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromiseIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromiseCreatedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "extension_over_limit, nothing_owed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/attachments": {
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Upload Attachment",
+        "description": "Only a file with its note: recording a payment is another action.",
+        "operationId": "uploadAttachment",
         "parameters": [
           {
             "name": "lease_id",
@@ -3417,7 +3710,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_uploadReceipt"
+                "$ref": "#/components/schemas/Body_uploadAttachment"
               }
             }
           }
@@ -3428,7 +3721,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadedReceiptOut"
+                  "$ref": "#/components/schemas/AttachmentOut"
                 }
               }
             }
@@ -3474,16 +3767,13 @@
             "description": "Unprocessable Entity"
           }
         }
-      }
-    },
-    "/v1/leases/{lease_id}/opt-out": {
-      "post": {
+      },
+      "get": {
         "tags": [
-          "leases"
+          "attachments"
         ],
-        "summary": "Record Opt Out",
-        "description": "The tenant asked the owner to stop the notices. Only the tenant can turn them back on.",
-        "operationId": "recordOptOut",
+        "summary": "List Attachments",
+        "operationId": "listAttachments",
         "parameters": [
           {
             "name": "lease_id",
@@ -3497,8 +3787,89 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Successful Response"
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AttachmentOut"
+                  },
+                  "title": "Response Listattachments"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/attachments/{attachment_id}/file": {
+      "get": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Download Attachment",
+        "description": "Only for the signed-in owner of this organization, and never kept in a cache.",
+        "operationId": "downloadAttachment",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Attachment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "application/octet-stream": {}
+            }
           },
           "401": {
             "description": "Not signed in",
@@ -3668,7 +4039,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/TenantState"
+                  "$ref": "#/components/schemas/VisibleState"
                 },
                 {
                   "type": "null"
@@ -3741,89 +4112,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/inbox/{inbox_item_id}/resolve": {
-      "post": {
-        "tags": [
-          "home"
-        ],
-        "summary": "Resolve Inbox Item",
-        "operationId": "resolveInboxItem",
-        "parameters": [
-          {
-            "name": "inbox_item_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Inbox Item Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InboxResolveIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InboxItemOut"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (or belongs to another organization)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
           },
           "422": {
             "description": "Validation Error",
@@ -3912,6 +4200,73 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notices/{message_id}/dismiss": {
+      "post": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "Dismiss Notice",
+        "description": "\"Quitar de la lista\": it was not sent, so it doesn't count for the limits.",
+        "operationId": "dismissNotice",
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "401": {
             "description": "Not signed in",
@@ -4286,86 +4641,14 @@
         }
       }
     },
-    "/v1/payments/{payment_id}/confirm": {
+    "/v1/payments/{payment_id}/void": {
       "post": {
         "tags": [
           "payments"
         ],
-        "summary": "Confirm Payment",
-        "operationId": "confirmPayment",
-        "parameters": [
-          {
-            "name": "payment_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Payment Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentActionOut"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (or belongs to another organization)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/payments/{payment_id}/reject": {
-      "post": {
-        "tags": [
-          "payments"
-        ],
-        "summary": "Reject Payment",
-        "operationId": "rejectPayment",
+        "summary": "Void Payment",
+        "description": "The payment stays in the history as \"Anulado\"; a contrary movement cancels it.",
+        "operationId": "voidPayment",
         "parameters": [
           {
             "name": "payment_id",
@@ -4383,7 +4666,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RejectIn"
+                "$ref": "#/components/schemas/VoidIn"
               }
             }
           }
@@ -4394,7 +4677,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PaymentActionOut"
+                  "$ref": "#/components/schemas/PaymentVoidedOut"
                 }
               }
             }
@@ -4944,9 +5227,16 @@
       "AssistantIn": {
         "properties": {
           "display_name": {
-            "type": "string",
-            "maxLength": 60,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Display Name"
           },
           "tone": {
@@ -4955,10 +5245,10 @@
         },
         "type": "object",
         "required": [
-          "display_name",
           "tone"
         ],
-        "title": "AssistantIn"
+        "title": "AssistantIn",
+        "description": "Only the tone is used in v1. The name is kept for the automatic channel."
       },
       "AssistantOut": {
         "properties": {
@@ -4984,6 +5274,76 @@
           "formal"
         ],
         "title": "AssistantTone"
+      },
+      "AttachmentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DocumentType"
+          },
+          "payment_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "original_filename": {
+            "type": "string",
+            "title": "Original Filename"
+          },
+          "content_type": {
+            "type": "string",
+            "title": "Content Type"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "payment_id",
+          "note",
+          "original_filename",
+          "content_type",
+          "uploaded_at"
+        ],
+        "title": "AttachmentOut"
+      },
+      "AttachmentType": {
+        "type": "string",
+        "enum": [
+          "receipt",
+          "lease_contract",
+          "unit_condition",
+          "other"
+        ],
+        "title": "AttachmentType",
+        "description": "What the owner can choose: comprobante, contrato, estado del apartamento, otro."
       },
       "AuthOut": {
         "properties": {
@@ -5090,6 +5450,18 @@
       },
       "BankAccountIn": {
         "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          },
           "bank_name": {
             "type": "string",
             "maxLength": 100,
@@ -5186,6 +5558,18 @@
       },
       "BankAccountUpdate": {
         "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          },
           "bank_name": {
             "anyOf": [
               {
@@ -5291,38 +5675,47 @@
         ],
         "title": "Body_sendPortalReceipt"
       },
-      "Body_uploadReceipt": {
+      "Body_uploadAttachment": {
         "properties": {
           "file": {
             "type": "string",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
-          "amount": {
+          "type": {
+            "$ref": "#/components/schemas/AttachmentType"
+          },
+          "note": {
             "anyOf": [
               {
-                "type": "number",
-                "exclusiveMinimum": 0.0
+                "type": "string",
+                "maxLength": 500
               },
               {
-                "type": "string"
+                "type": "null"
               }
             ],
-            "title": "Amount"
+            "title": "Note"
           },
-          "paid_on": {
-            "type": "string",
-            "format": "date",
-            "title": "Paid On"
+          "payment_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Id"
           }
         },
         "type": "object",
         "required": [
           "file",
-          "amount",
-          "paid_on"
+          "type"
         ],
-        "title": "Body_uploadReceipt"
+        "title": "Body_uploadAttachment"
       },
       "BuildingIn": {
         "properties": {
@@ -5418,70 +5811,6 @@
         "type": "object",
         "title": "BuildingUpdate"
       },
-      "CashPaymentIn": {
-        "properties": {
-          "amount": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Amount"
-          },
-          "paid_on": {
-            "type": "string",
-            "format": "date",
-            "title": "Paid On"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          }
-        },
-        "type": "object",
-        "required": [
-          "amount",
-          "paid_on"
-        ],
-        "title": "CashPaymentIn"
-      },
-      "CashPaymentOut": {
-        "properties": {
-          "payment_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Payment Id"
-          },
-          "amount": {
-            "type": "string",
-            "title": "Amount"
-          },
-          "paid_on": {
-            "type": "string",
-            "format": "date",
-            "title": "Paid On"
-          }
-        },
-        "type": "object",
-        "required": [
-          "payment_id",
-          "amount",
-          "paid_on"
-        ],
-        "title": "CashPaymentOut"
-      },
       "ClientType": {
         "type": "string",
         "enum": [
@@ -5496,7 +5825,8 @@
         "enum": [
           "contract_clause",
           "whatsapp_reply",
-          "portal"
+          "portal",
+          "owner_recorded"
         ],
         "title": "ConsentMethod"
       },
@@ -5530,6 +5860,85 @@
           "revoked_at"
         ],
         "title": "ConsentOut"
+      },
+      "ContactSettingsIn": {
+        "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          },
+          "contact_phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "minLength": 7
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Phone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contact_phone"
+        ],
+        "title": "ContactSettingsIn",
+        "description": "``null`` goes back to the owner's own WhatsApp."
+      },
+      "ContactSettingsOut": {
+        "properties": {
+          "contact_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Phone"
+          },
+          "owner_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Phone"
+          },
+          "effective_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Phone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contact_phone",
+          "owner_phone",
+          "effective_phone"
+        ],
+        "title": "ContactSettingsOut"
       },
       "DeviceIn": {
         "properties": {
@@ -5586,6 +5995,17 @@
           "android"
         ],
         "title": "DevicePlatform"
+      },
+      "DocumentType": {
+        "type": "string",
+        "enum": [
+          "lease_contract",
+          "id_card",
+          "receipt",
+          "unit_condition",
+          "other"
+        ],
+        "title": "DocumentType"
       },
       "ErrorDetail": {
         "properties": {
@@ -5684,16 +6104,8 @@
           "counts": {
             "$ref": "#/components/schemas/StateCounts"
           },
-          "notices_today": {
-            "type": "integer",
-            "title": "Notices Today"
-          },
-          "inbox": {
-            "items": {
-              "$ref": "#/components/schemas/InboxItemOut"
-            },
-            "type": "array",
-            "title": "Inbox"
+          "today": {
+            "$ref": "#/components/schemas/TodayOut"
           },
           "rows": {
             "items": {
@@ -5709,8 +6121,7 @@
           "expected",
           "collected",
           "counts",
-          "notices_today",
-          "inbox",
+          "today",
           "rows"
         ],
         "title": "HomeOut"
@@ -5806,20 +6217,8 @@
             ],
             "title": "Rent Amount"
           },
-          "state": {
-            "$ref": "#/components/schemas/TenantState"
-          },
-          "in_grace": {
-            "type": "boolean",
-            "title": "In Grace"
-          },
-          "amount_due": {
-            "type": "string",
-            "title": "Amount Due"
-          },
-          "days_late": {
-            "type": "integer",
-            "title": "Days Late"
+          "status": {
+            "$ref": "#/components/schemas/StatusOut"
           },
           "next_due_on": {
             "anyOf": [
@@ -5845,10 +6244,7 @@
           "tenant_name",
           "tenant_phone",
           "rent_amount",
-          "state",
-          "in_grace",
-          "amount_due",
-          "days_late",
+          "status",
           "next_due_on"
         ],
         "title": "HomeRowOut"
@@ -6069,15 +6465,6 @@
         ],
         "title": "InboxItemOut"
       },
-      "InboxItemStatus": {
-        "type": "string",
-        "enum": [
-          "open",
-          "resolved",
-          "dismissed"
-        ],
-        "title": "InboxItemStatus"
-      },
       "InboxItemType": {
         "type": "string",
         "enum": [
@@ -6093,30 +6480,6 @@
           "overdue_escalation"
         ],
         "title": "InboxItemType"
-      },
-      "InboxResolveIn": {
-        "properties": {
-          "status": {
-            "$ref": "#/components/schemas/InboxItemStatus"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status"
-        ],
-        "title": "InboxResolveIn"
       },
       "LateFeeFrequency": {
         "type": "string",
@@ -6512,6 +6875,16 @@
             "type": "boolean",
             "title": "Is Active"
           },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tenant_name": {
             "type": "string",
             "title": "Tenant Name"
@@ -6561,6 +6934,7 @@
           "start_date",
           "end_date",
           "is_active",
+          "status",
           "tenant_name",
           "tenant_phone",
           "unit_code",
@@ -6763,6 +7137,18 @@
       },
       "MeUpdate": {
         "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          },
           "full_name": {
             "anyOf": [
               {
@@ -6791,7 +7177,8 @@
           }
         },
         "type": "object",
-        "title": "MeUpdate"
+        "title": "MeUpdate",
+        "description": "``current_password`` only matters when the phone changes."
       },
       "MessageKind": {
         "type": "string",
@@ -7028,6 +7415,39 @@
         ],
         "title": "OnboardingStep"
       },
+      "OptInIn": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirmed"
+          },
+          "asked_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Asked On"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmed",
+          "asked_on"
+        ],
+        "title": "OptInIn",
+        "description": "\"Me pidió volver a recibirlos\": the owner says when the tenant asked for it."
+      },
       "OrganizationOut": {
         "properties": {
           "id": {
@@ -7125,23 +7545,75 @@
         ],
         "title": "PasswordChangeIn"
       },
-      "PaymentActionOut": {
+      "PaymentIn": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
           },
-          "status": {
-            "$ref": "#/components/schemas/PaymentStatus"
+          "paid_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Paid On"
+          },
+          "method": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
           }
         },
         "type": "object",
         "required": [
-          "id",
-          "status"
+          "amount",
+          "paid_on",
+          "method"
         ],
-        "title": "PaymentActionOut"
+        "title": "PaymentIn"
+      },
+      "PaymentMethod": {
+        "type": "string",
+        "enum": [
+          "transfer",
+          "cash",
+          "deposit",
+          "other"
+        ],
+        "title": "PaymentMethod"
       },
       "PaymentOut": {
         "properties": {
@@ -7189,6 +7661,16 @@
           "source": {
             "$ref": "#/components/schemas/PaymentSource"
           },
+          "method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bank": {
             "anyOf": [
               {
@@ -7211,6 +7693,17 @@
             ],
             "title": "Reference"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "confirmed_at": {
             "anyOf": [
               {
@@ -7222,6 +7715,29 @@
               }
             ],
             "title": "Confirmed At"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
           },
           "created_at": {
             "type": "string",
@@ -7244,9 +7760,13 @@
           "paid_on",
           "status",
           "source",
+          "method",
           "bank",
           "reference",
+          "note",
           "confirmed_at",
+          "voided_at",
+          "void_reason",
           "created_at",
           "has_receipt_file"
         ],
@@ -7280,11 +7800,72 @@
         ],
         "title": "PaymentPage"
       },
+      "PaymentRecordedOut": {
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Payment Id"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Paid On"
+          },
+          "method": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "lease_status": {
+            "$ref": "#/components/schemas/StatusOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payment_id",
+          "amount",
+          "paid_on",
+          "method",
+          "reference",
+          "note",
+          "status",
+          "lease_status"
+        ],
+        "title": "PaymentRecordedOut"
+      },
       "PaymentSource": {
         "type": "string",
         "enum": [
+          "owner_recorded",
           "whatsapp_receipt",
-          "manual_cash",
           "card_link",
           "owner_upload"
         ],
@@ -7295,9 +7876,39 @@
         "enum": [
           "reported",
           "confirmed",
-          "rejected"
+          "rejected",
+          "voided"
         ],
         "title": "PaymentStatus"
+      },
+      "PaymentVoidedOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "voided_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Voided At"
+          },
+          "void_reason": {
+            "type": "string",
+            "title": "Void Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "voided_at",
+          "void_reason"
+        ],
+        "title": "PaymentVoidedOut"
       },
       "PeriodBalanceOut": {
         "properties": {
@@ -7368,43 +7979,6 @@
         ],
         "title": "PortalAnswer",
         "description": "What the assistant answers, in the tenant's tone."
-      },
-      "PortalLinkOut": {
-        "properties": {
-          "url": {
-            "type": "string",
-            "title": "Url"
-          },
-          "qr_png": {
-            "type": "string",
-            "title": "Qr Png"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "last_opened_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Opened At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "url",
-          "qr_png",
-          "created_at",
-          "last_opened_at"
-        ],
-        "title": "PortalLinkOut"
       },
       "PortalMessageIn": {
         "properties": {
@@ -7593,6 +8167,22 @@
         ],
         "title": "PortalPaymentOut"
       },
+      "PromiseCreatedOut": {
+        "properties": {
+          "promise": {
+            "$ref": "#/components/schemas/PromiseOut"
+          },
+          "lease_status": {
+            "$ref": "#/components/schemas/StatusOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "promise",
+          "lease_status"
+        ],
+        "title": "PromiseCreatedOut"
+      },
       "PromiseCreator": {
         "type": "string",
         "enum": [
@@ -7601,6 +8191,37 @@
           "agent"
         ],
         "title": "PromiseCreator"
+      },
+      "PromiseIn": {
+        "properties": {
+          "promised_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Promised Date"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "promised_date"
+        ],
+        "title": "PromiseIn"
       },
       "PromiseOut": {
         "properties": {
@@ -7625,6 +8246,17 @@
             ],
             "title": "Amount"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "created_by": {
             "$ref": "#/components/schemas/PromiseCreator"
           }
@@ -7634,6 +8266,7 @@
           "id",
           "promised_date",
           "amount",
+          "note",
           "created_by"
         ],
         "title": "PromiseOut"
@@ -7755,21 +8388,6 @@
           "client"
         ],
         "title": "RegisterIn"
-      },
-      "RejectIn": {
-        "properties": {
-          "reason": {
-            "type": "string",
-            "maxLength": 300,
-            "minLength": 1,
-            "title": "Reason"
-          }
-        },
-        "type": "object",
-        "required": [
-          "reason"
-        ],
-        "title": "RejectIn"
       },
       "ReminderBlockedDetail": {
         "properties": {
@@ -8214,6 +8832,25 @@
         ],
         "title": "RuleTemplate"
       },
+      "SensitiveIn": {
+        "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Password"
+          }
+        },
+        "type": "object",
+        "title": "SensitiveIn",
+        "description": "Changes where the tenants send their money or their messages: it needs the current\npassword, unless the owner signed in within the last 15 minutes."
+      },
       "SessionOut": {
         "properties": {
           "user": {
@@ -8249,24 +8886,14 @@
             "title": "Overdue",
             "default": 0
           },
-          "pending_confirmation": {
+          "pending": {
             "type": "integer",
-            "title": "Pending Confirmation",
+            "title": "Pending",
             "default": 0
           },
-          "promise": {
+          "up_to_date": {
             "type": "integer",
-            "title": "Promise",
-            "default": 0
-          },
-          "upcoming": {
-            "type": "integer",
-            "title": "Upcoming",
-            "default": 0
-          },
-          "paid": {
-            "type": "integer",
-            "title": "Paid",
+            "title": "Up To Date",
             "default": 0
           },
           "vacant": {
@@ -8281,7 +8908,22 @@
       "StatusOut": {
         "properties": {
           "state": {
-            "$ref": "#/components/schemas/TenantState"
+            "$ref": "#/components/schemas/VisibleState"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
           },
           "amount_due": {
             "type": "string",
@@ -8290,20 +8932,18 @@
           "days_late": {
             "type": "integer",
             "title": "Days Late"
-          },
-          "in_grace": {
-            "type": "boolean",
-            "title": "In Grace"
           }
         },
         "type": "object",
         "required": [
           "state",
+          "label",
+          "detail",
           "amount_due",
-          "days_late",
-          "in_grace"
+          "days_late"
         ],
-        "title": "StatusOut"
+        "title": "StatusOut",
+        "description": "What the owner sees: the state, its label and the detail that goes next to it."
       },
       "TenantIn": {
         "properties": {
@@ -8516,6 +9156,92 @@
         ],
         "title": "TimelinePage"
       },
+      "TodayItemOut": {
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Lease Id"
+          },
+          "tenant_name": {
+            "type": "string",
+            "title": "Tenant Name"
+          },
+          "apartment": {
+            "type": "string",
+            "title": "Apartment"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount_due": {
+            "type": "string",
+            "title": "Amount Due"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lease_id",
+          "tenant_name",
+          "apartment",
+          "summary",
+          "date",
+          "amount_due"
+        ],
+        "title": "TodayItemOut"
+      },
+      "TodayOut": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeOut"
+            },
+            "type": "array",
+            "title": "Notices"
+          },
+          "agreed_dates": {
+            "items": {
+              "$ref": "#/components/schemas/TodayItemOut"
+            },
+            "type": "array",
+            "title": "Agreed Dates"
+          },
+          "leases_ending": {
+            "items": {
+              "$ref": "#/components/schemas/TodayItemOut"
+            },
+            "type": "array",
+            "title": "Leases Ending"
+          },
+          "long_overdue": {
+            "items": {
+              "$ref": "#/components/schemas/TodayItemOut"
+            },
+            "type": "array",
+            "title": "Long Overdue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "notices",
+          "agreed_dates",
+          "leases_ending",
+          "long_overdue"
+        ],
+        "title": "TodayOut",
+        "description": "What to do today: it replaces the old list of pending items."
+      },
       "UnitIn": {
         "properties": {
           "building_id": {
@@ -8654,35 +9380,6 @@
         "type": "object",
         "title": "UnitUpdate"
       },
-      "UploadedReceiptOut": {
-        "properties": {
-          "payment_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Payment Id"
-          },
-          "status": {
-            "$ref": "#/components/schemas/PaymentStatus"
-          },
-          "amount": {
-            "type": "string",
-            "title": "Amount"
-          },
-          "paid_on": {
-            "type": "string",
-            "format": "date",
-            "title": "Paid On"
-          }
-        },
-        "type": "object",
-        "required": [
-          "payment_id",
-          "status",
-          "amount",
-          "paid_on"
-        ],
-        "title": "UploadedReceiptOut"
-      },
       "UserOut": {
         "properties": {
           "id": {
@@ -8775,6 +9472,54 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VisibleState": {
+        "type": "string",
+        "enum": [
+          "overdue",
+          "pending",
+          "up_to_date",
+          "vacant"
+        ],
+        "title": "VisibleState"
+      },
+      "VoidIn": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "VoidIn"
+      },
+      "WhatsAppLinkOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "qr_png": {
+            "type": "string",
+            "title": "Qr Png"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "text",
+          "qr_png"
+        ],
+        "title": "WhatsAppLinkOut",
+        "description": "Opens a chat with the owner. No token, balance, amount or id in it."
       }
     }
   }

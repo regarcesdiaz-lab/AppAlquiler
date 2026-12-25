@@ -1,18 +1,13 @@
-"""Tenant status (traffic light) and urgency order for Home."""
+"""Tenant status, as the engine sees it."""
 
 import datetime as dt
 from decimal import Decimal
 
-import pytest
-
 from app.domain.status import (
-    URGENCY_ORDER,
-    HomeRow,
     OpenDebit,
     StatusInput,
     TenantState,
     TenantStatus,
-    sort_by_urgency,
     tenant_status,
 )
 
@@ -27,17 +22,6 @@ def debit(days_from_today: int, amount: str = "25000") -> OpenDebit:
 def status(**kwargs) -> TenantStatus:
     kwargs.setdefault("has_active_lease", True)
     return tenant_status(StatusInput(**kwargs), TODAY)
-
-
-def test_urgency_order_matches_claude_md() -> None:
-    assert [s.value for s in URGENCY_ORDER] == [
-        "overdue",
-        "pending_confirmation",
-        "promise",
-        "upcoming",
-        "paid",
-        "vacant",
-    ]
 
 
 def test_vacant_without_active_lease() -> None:
@@ -112,44 +96,3 @@ def test_promise_date_passed_falls_back_to_overdue() -> None:
 
 def test_reported_payment_with_nothing_owed_is_still_pending_confirmation() -> None:
     assert status(has_reported_payment=True).state == TenantState.PENDING_CONFIRMATION
-
-
-# -- urgency order -----------------------------------------------------------------------------
-
-
-def row(name: str, state: TenantState, amount: str = "0", days: int = 0) -> HomeRow[str]:
-    return HomeRow(TenantStatus(state, D(amount), days), name, tiebreak=name)
-
-
-def test_sort_by_state_then_amount_then_days_late() -> None:
-    rows = [
-        row("vacío", TenantState.VACANT),
-        row("al día", TenantState.PAID),
-        row("pronto", TenantState.UPCOMING, "25000"),
-        row("promesa", TenantState.PROMISE, "20000", 5),
-        row("comprobante", TenantState.PENDING_CONFIRMATION, "25000", 2),
-        row("atraso chico", TenantState.OVERDUE, "10000", 40),
-        row("atraso grande", TenantState.OVERDUE, "50000", 3),
-        row("atraso grande y viejo", TenantState.OVERDUE, "50000", 20),
-    ]
-    ordered = [r.item for r in sort_by_urgency(reversed(rows))]
-    assert ordered == [
-        "atraso grande y viejo",
-        "atraso grande",
-        "atraso chico",
-        "comprobante",
-        "promesa",
-        "pronto",
-        "al día",
-        "vacío",
-    ]
-
-
-def test_ties_keep_a_stable_order_by_tiebreak() -> None:
-    rows = [row("Pedro", TenantState.PAID), row("Ana", TenantState.PAID)]
-    assert [r.item for r in sort_by_urgency(rows)] == ["Ana", "Pedro"]
-
-
-@pytest.mark.parametrize("state", list(TenantState))
-def test_every_state_has_a_place_in_the_order(state: TenantState) -> None:
-    assert state in URGENCY_ORDER

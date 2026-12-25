@@ -25,6 +25,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.45; }
   header.top { display: flex; align-items: baseline; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
   header.top h1 { font-size: 20px; font-weight: 600; margin: 0; }
@@ -42,10 +43,13 @@
   .tag.tenant { color: var(--brand); background: var(--brand-soft); border-color: transparent; }
   .tag.multi { color: var(--overdue); background: var(--overdue-bg); border-color: transparent; }
   .tag.ok { color: var(--paid); background: var(--paid-bg); border-color: transparent; }
+  .tag.overdue { color: var(--overdue); background: var(--overdue-bg); border-color: transparent; }
+  .tag.pending { color: var(--pending); background: var(--pending-bg); border-color: transparent; }
+  .tag.up_to_date { color: var(--paid); background: var(--paid-bg); border-color: transparent; }
   .tag.off { color: var(--overdue); background: var(--overdue-bg); border-color: transparent; }
   form.other { display: flex; gap: 8px; margin: 4px; }
   input[type=text] { flex: 1; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; }
-  button.action { min-height: 44px; padding: 8px 14px; border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  button.action, a.action { min-height: 44px; padding: 8px 14px; border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
   button.action.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
   @media (prefers-color-scheme: dark) { button.action.primary { color: #121414; } }
   button.action:disabled { opacity: .5; cursor: not-allowed; }
@@ -72,6 +76,14 @@
   .lease select { min-height: 44px; padding: 8px; border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
   .notice { border: 1px solid var(--border); border-left: 3px solid var(--brand); border-radius: var(--radius-control); padding: 10px 12px; margin-top: 8px; max-width: 640px; }
   .notice .body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+  .owner-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
+  .owner-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .owner-form input, .owner-form select { min-height: 44px; padding: 8px 12px; border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+  .chat-head details { margin-top: 8px; }
+  .chat-head summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+  .payment { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .payment.voided span:first-child { text-decoration: line-through; color: var(--muted); }
+  .chat-head { max-height: 70vh; overflow-y: auto; }
   .notice .why { color: var(--pending); font-size: 13px; margin: 0 0 4px; }
   a.action { display: inline-flex; align-items: center; text-decoration: none; }
   .qr { display: block; width: 180px; height: 180px; margin-top: 8px; border-radius: var(--radius-control); }
@@ -106,19 +118,19 @@
   <main>
     <div class="chat-head">
       <h2 id="chat-title">Elige un número</h2>
-      <p id="chat-window">Escribe como inquilino o como propietario desde la lista de la izquierda.</p>
+      <p id="chat-window">Los números de prueba están en la lista.</p>
       <div id="chat-leases"></div>
       <div id="chat-qr"></div>
     </div>
     <div class="feed" id="feed" aria-live="polite">
-      <p class="empty">Los mensajes que envía la plataforma aparecen a la izquierda; los que escribes tú, a la derecha. Puedes tocar los botones y las opciones de las listas.</p>
+      <p class="empty" id="intro"></p>
     </div>
     <div>
       <div class="panel" id="scheduled-panel" hidden>
         <h2>Programados</h2>
         <ul id="scheduled"></ul>
       </div>
-      <div class="composer">
+      <div class="composer" id="composer" hidden>
         <div class="row">
           <button class="action" type="button" data-quick="MENÚ">MENÚ</button>
           <button class="action" type="button" data-quick="BAJA">BAJA</button>
@@ -137,7 +149,10 @@
           <button class="action" type="button" id="fail">Simular fallo de entrega</button>
           <button class="action" type="button" id="clear">Borrar chat</button>
         </div>
+      </div>
+      <div class="row" style="padding: 8px 16px; background: var(--surface)">
         <div class="error-line" id="error" role="status"></div>
+        <button class="action" type="button" id="go-on" hidden>Continuar de todas formas</button>
       </div>
     </div>
   </main>
@@ -150,6 +165,10 @@
   let current = null;
   let lastRender = "";
   let lastLeases = "";
+  let moneyOpen = false;
+  let features = { automation: false, portal: false };
+  const EMPTY_OFF = "En esta versión el inquilino te escribe a tu propio WhatsApp: aquí no llegan mensajes. Usa los botones de arriba para preparar avisos y registrar pagos.";
+  const EMPTY_ON = "Todavía no hay mensajes con este número. Escribe MENÚ para empezar.";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, children = []) => {
@@ -163,19 +182,25 @@
     children.forEach((c) => c && node.append(c));
     return node;
   };
-  const showError = (text) => { $("error").textContent = text || ""; };
+  const showError = (text, retry) => {
+    $("error").textContent = text || "";
+    $("go-on").hidden = !retry;
+    $("go-on").onclick = retry || null;
+  };
 
   async function call(path, options = {}) {
     const response = await fetch(api(path), options);
     if (!response.ok) {
       let detail = `Error ${response.status}`;
       try { detail = (await response.json()).detail || detail; } catch (_) {}
-      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+      const error = new Error(typeof detail === "string" ? detail : detail.message || "Revisa los datos.");
+      error.code = detail.code;
+      throw error;
     }
     return response.json();
   }
-  const post = (path, body) => call(path, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  const post = (path, body, headers = {}) => call(path, {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
   });
 
   function roleTags(roles) {
@@ -299,6 +324,61 @@
     ]);
   }
 
+  const METHODS = { transfer: "Transferencia", cash: "Efectivo", deposit: "Depósito", other: "Otro" };
+  const money = (value) => `RD$${Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+
+  // Two answers are questions, not errors: the owner may go on with "confirm".
+  async function confirmable(send) {
+    try { await send(false); }
+    catch (e) {
+      if (!["possible_duplicate", "extension_over_limit"].includes(e.code)) throw e;
+      showError(e.message, () => act(() => send(true)));
+      return;
+    }
+  }
+
+  function ownerForm(title, fields, onsend) {
+    const form = el("form", { class: "owner-form", onsubmit: (event) => {
+      event.preventDefault();
+      onsend(Object.fromEntries(new FormData(event.target)));
+    } }, [
+      ...fields.map(([text, input]) => el("label", {}, [document.createTextNode(text), input])),
+      el("button", { class: "action primary", type: "submit", text: title }),
+    ]);
+    return form;
+  }
+
+  function renderMoney(l) {
+    const key = crypto.randomUUID(); // one per form: a double tap records one payment
+    const method = el("select", { name: "method" }, Object.entries(METHODS).map(([value, text]) => el("option", { value, text })));
+    return el("details", { ...(moneyOpen ? { open: "" } : {}), ontoggle: (event) => { moneyOpen = event.target.open; } }, [
+      el("summary", { text: "Registrar pago y fecha acordada" }),
+      ownerForm("Registrar pago", [
+        ["Monto", el("input", { name: "amount", type: "number", min: "0.01", step: "0.01", required: "", value: Number(l.amount_due) || "" })],
+        ["Fecha", el("input", { name: "paid_on", type: "date", required: "", max: l.today, value: l.today })],
+        ["Método", method],
+      ], (data) => act(() => confirmable((confirm) => post(`/leases/${l.lease_id}/payments`, { ...data, confirm }, { "Idempotency-Key": key })))),
+      ownerForm("Acordar fecha", [
+        ["Fecha acordada", el("input", { name: "promised_date", type: "date", required: "", min: l.today })],
+        ["Nota", el("input", { name: "note", type: "text", maxlength: "500" })],
+      ], (data) => act(() => confirmable((confirm) => post(`/leases/${l.lease_id}/promises`, { ...data, confirm })))),
+      el("div", { style: "margin-top:8px" }, l.payments.map((p) => el("div", { class: `payment ${p.voided ? "voided" : ""}` }, [
+        el("span", { text: `${money(p.amount)} · ${p.paid_on} · ${METHODS[p.method] || "Sin método"}` }),
+        p.voided ? el("span", { class: "tag off", text: `Anulado · ${p.void_reason}` }) : ownerForm("Anular pago", [
+          ["Motivo", el("input", { name: "reason", type: "text", required: "", maxlength: "300" })],
+        ], (data) => act(() => post(`/payments/${p.id}/void`, data))),
+      ]))),
+    ]);
+  }
+
+  function showQr(src, alt, url, label, text) {
+    $("chat-qr").replaceChildren(...[
+      el("img", { class: "qr", src, alt }),
+      text ? el("p", { text }) : null,
+      el("a", { class: "action", href: url, target: "_blank", rel: "noreferrer", text: label }),
+    ].filter(Boolean));
+  }
+
   function renderLease(l) {
     const channel = el("select", {
       "aria-label": `Cómo salen los avisos de ${l.org}`,
@@ -309,17 +389,21 @@
     channel.value = l.channel;
     return el("div", {}, [
       el("div", { class: "lease" }, [
+        el("span", { class: `tag ${l.state}`, text: l.status }),
         el("span", { class: `tag ${l.consent === "vigente" ? "ok" : "off"}`, text: `${l.unit} · ${l.org} · consentimiento ${l.consent}` }),
-        channel,
+        features.automation ? channel : null,
         el("button", { class: "action", type: "button", text: "Recordar ahora", onclick: () => act(() => call(`/leases/${l.lease_id}/reminder`, { method: "POST" })) }),
-        el("button", { class: "action", type: "button", text: "Portal y QR", onclick: () => act(async () => {
-          const link = await call(`/leases/${l.lease_id}/portal`);
-          $("chat-qr").replaceChildren(
-            el("img", { class: "qr", src: link.qr_png, alt: "Código QR del portal del inquilino" }),
-            el("a", { class: "action", href: link.url, target: "_blank", rel: "noreferrer", text: "Abrir el portal del inquilino" }));
+        el("button", { class: "action", type: "button", text: "WhatsApp y QR", onclick: () => act(async () => {
+          const link = await call(`/leases/${l.lease_id}/whatsapp-link`);
+          showQr(link.qr_png, "Código QR del chat con el dueño", link.url, "Abrir el chat con el dueño", link.text);
         }) }),
+        features.portal ? el("button", { class: "action", type: "button", text: "Portal del inquilino", onclick: () => act(async () => {
+          const link = await call(`/leases/${l.lease_id}/portal`);
+          showQr(link.qr_png, "Código QR del portal del inquilino", link.url, "Abrir el portal del inquilino");
+        }) }) : null,
       ]),
       ...l.notices.map(renderNotice),
+      renderMoney(l),
     ]);
   }
 
@@ -328,7 +412,7 @@
     try {
       const data = await call(`/chats/${encodeURIComponent(current)}?viewing=${document.hidden ? 0 : 1}`);
       if (data.phone !== current) return;
-      $("chat-window").textContent = data.window_open_until
+      $("chat-window").textContent = !features.automation ? "Lo que haces aquí queda registrado como el dueño o la dueña." : data.window_open_until
         ? `Ventana de 24 h abierta hasta ${new Date(data.window_open_until).toLocaleString("es-DO", { timeZone: ZONE, weekday: "short", hour: "numeric", minute: "2-digit" })}: se envían mensajes de sesión.`
         : "Ventana de 24 h cerrada: solo se pueden enviar plantillas aprobadas.";
       const leases = JSON.stringify(data.leases);
@@ -346,7 +430,7 @@
       const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
       feed.replaceChildren(...(data.entries.length
         ? data.entries.map((e) => e.direction === "out" ? renderOut(e) : renderIn(e))
-        : [el("p", { class: "empty", text: "Todavía no hay mensajes con este número. Escribe MENÚ para empezar." })]));
+        : [el("p", { class: "empty", text: features.automation ? EMPTY_ON : EMPTY_OFF })]));
       if (atBottom) feed.scrollTop = feed.scrollHeight;
     } catch (e) { showError(`No pudimos actualizar el chat: ${e.message}`); }
   }
@@ -405,7 +489,16 @@
     open(phone, null);
   });
 
-  loadContacts();
+  call("/features").then((on) => {
+    features = on;
+    $("composer").hidden = !on.automation;
+    const intro = $("intro");
+    if (intro) intro.textContent = on.automation
+      ? "Los mensajes que envía la plataforma aparecen a la izquierda; los que escribes tú, a la derecha. Puedes tocar los botones y las opciones de las listas."
+      : EMPTY_OFF;
+    lastLeases = "";
+    loadContacts();
+  }).catch((e) => showError(e.message));
   setInterval(refresh, 1500);
   setInterval(loadContacts, 10000);
 })();

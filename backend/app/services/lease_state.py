@@ -15,6 +15,7 @@ from enum import StrEnum
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.timezone import business_zone
 from app.domain.ledger import (
     ZERO,
@@ -31,6 +32,7 @@ from app.domain.messaging_rules import ContactRules
 from app.domain.periods import add_months, period_of
 from app.domain.rule_templates import PRESETS, RulePreset, RuleTemplate
 from app.domain.status import OpenDebit, StatusInput, TenantStatus, tenant_status
+from app.domain.visible_status import VisibleStatus, visible_status
 from app.models import Lease, LedgerEntry, Payment, PaymentPromise, RuleSet
 from app.models.enums import LedgerEntryType, PaymentStatus, PromiseStatus
 
@@ -84,7 +86,8 @@ class LeaseState:
     rules: RuleSet | RulePreset
     allocation: Allocation
     balance: LeaseBalance
-    status: TenantStatus
+    status: TenantStatus  # the engine's
+    visible: VisibleStatus  # what the owner sees
     active_promise: PaymentPromise | None
     has_reported_payment: bool
     today: dt.date
@@ -162,9 +165,18 @@ def _debits_and_credits(
     lease: Lease, rows: Sequence[tuple[LedgerEntry, dt.date | None]], zone_name: str
 ) -> tuple[list[Debit], list[Credit]]:
     zone = business_zone(zone_name)
+    # A voided payment and its contrary movement cancel each other. Left in, FIFO would still
+    # give the rent as paid on that date and show the void as a separate debt.
+    voided = {
+        entry.payment_id
+        for entry, _ in rows
+        if entry.type == LedgerEntryType.ADJUSTMENT and entry.payment_id is not None
+    }
     debits: list[Debit] = []
     credits: list[Credit] = []
     for entry, paid_on in rows:
+        if entry.payment_id is not None and entry.payment_id in voided:
+            continue
         due = rent_charge(entry.period, lease.rent_amount, lease.due_day, lease.start_date).due_on
         key = str(entry.id)
         if entry.type == LedgerEntryType.CHARGE:
@@ -202,15 +214,19 @@ def load_lease_states(
     for entry, paid_on in ledger_rows:
         by_lease[entry.lease_id].append((entry, paid_on))
 
-    reported = set(
-        db.scalars(
-            select(Payment.lease_id).where(
-                Payment.organization_id == org_id,
-                Payment.lease_id.in_(ids),
-                Payment.status == PaymentStatus.REPORTED,
-            )
-        ).all()
-    )
+    # Without inbound messages nothing is waiting for a confirmation: an old reported payment
+    # must not hold the tenant's state or their reminders with nobody able to resolve it.
+    reported: set[uuid.UUID] = set()
+    if get_settings().AUTOMATION_ENABLED:
+        reported = set(
+            db.scalars(
+                select(Payment.lease_id).where(
+                    Payment.organization_id == org_id,
+                    Payment.lease_id.in_(ids),
+                    Payment.status == PaymentStatus.REPORTED,
+                )
+            ).all()
+        )
     promises = {
         p.lease_id: p
         for p in db.scalars(
@@ -228,24 +244,23 @@ def load_lease_states(
         debits, credits = _debits_and_credits(lease, by_lease.get(lease.id, []), zone_name)
         allocation = allocate(debits, credits)
         promise = promises.get(lease.id)
-        status = tenant_status(
-            StatusInput(
-                has_active_lease=lease.is_active,
-                open_debits=[
-                    OpenDebit(d.debit.due_on, d.outstanding) for d in allocation.open_debits()
-                ],
-                grace_days=lease_rules.grace_days,
-                has_reported_payment=lease.id in reported,
-                active_promise_date=promise.promised_date if promise else None,
-            ),
-            today,
+        status_input = StatusInput(
+            has_active_lease=lease.is_active,
+            open_debits=[
+                OpenDebit(d.debit.due_on, d.outstanding, d.debit.amount)
+                for d in allocation.open_debits()
+            ],
+            grace_days=lease_rules.grace_days,
+            has_reported_payment=lease.id in reported,
+            active_promise_date=promise.promised_date if promise else None,
         )
         states[lease.id] = LeaseState(
             lease=lease,
             rules=lease_rules,
             allocation=allocation,
             balance=lease_balance(debits, credits),
-            status=status,
+            status=tenant_status(status_input, today),
+            visible=visible_status(status_input, today),
             active_promise=promise,
             has_reported_payment=lease.id in reported,
             today=today,
