@@ -27,6 +27,7 @@ __all__ = [
     "MessageKind",
     "MessageStatus",
     "NoticeChannel",
+    "PaymentMethod",
     "PaymentSource",
     "PaymentStatus",
     "PromiseCreator",
@@ -67,6 +68,7 @@ class ConsentMethod(StrEnum):
     CONTRACT_CLAUSE = "contract_clause"
     WHATSAPP_REPLY = "whatsapp_reply"
     PORTAL = "portal"  # the tenant turned the notices back on from the portal
+    OWNER_RECORDED = "owner_recorded"  # the tenant asked the owner to get them again
 
 
 class LedgerEntryType(StrEnum):
@@ -80,11 +82,19 @@ class PaymentStatus(StrEnum):
     REPORTED = "reported"
     CONFIRMED = "confirmed"
     REJECTED = "rejected"
+    VOIDED = "voided"  # recorded by mistake: a contrary movement cancels it in the ledger
+
+
+class PaymentMethod(StrEnum):
+    TRANSFER = "transfer"
+    CASH = "cash"
+    DEPOSIT = "deposit"
+    OTHER = "other"
 
 
 class PaymentSource(StrEnum):
+    OWNER_RECORDED = "owner_recorded"  # "Registrar pago": the only source in v1
     WHATSAPP_RECEIPT = "whatsapp_receipt"
-    MANUAL_CASH = "manual_cash"
     CARD_LINK = "card_link"
     OWNER_UPLOAD = "owner_upload"  # the tenant sent the receipt to the owner, who uploaded it
 
@@ -93,6 +103,7 @@ class PromiseStatus(StrEnum):
     ACTIVE = "active"
     KEPT = "kept"
     BROKEN = "broken"
+    REPLACED = "replaced"  # the owner agreed another date
 
 
 class PromiseCreator(StrEnum):
@@ -171,6 +182,8 @@ class IssueStatus(StrEnum):
 class DocumentType(StrEnum):
     LEASE_CONTRACT = "lease_contract"
     ID_CARD = "id_card"
+    RECEIPT = "receipt"  # the transfer or deposit slip the tenant sent; never a payment by itself
+    UNIT_CONDITION = "unit_condition"
     OTHER = "other"
 
 

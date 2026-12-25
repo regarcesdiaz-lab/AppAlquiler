@@ -8,13 +8,17 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.demo import DemoAlreadySeededError, Scenario, seed_demo
+from app.domain.media import check_receipt_file
 from app.domain.periods import due_date
 from app.domain.rule_templates import PRESETS, RuleTemplate
+from app.domain.visible_status import VisibleState
 from app.models import (
     Building,
+    Document,
     InboxItem,
     Lease,
     LedgerEntry,
+    Message,
     Organization,
     Payment,
     PaymentPromise,
@@ -22,7 +26,17 @@ from app.models import (
     Tenant,
     Unit,
 )
-from app.models.enums import LedgerEntryType, PaymentStatus, PromiseStatus
+from app.models.enums import (
+    LedgerEntryType,
+    MessageChannel,
+    NoticeChannel,
+    PaymentMethod,
+    PaymentSource,
+    PaymentStatus,
+    PromiseStatus,
+)
+from app.services.lease_state import load_lease_state
+from app.services.storage import LocalStorage
 
 GRACE_DAYS = PRESETS[RuleTemplate.STANDARD].grace_days
 
@@ -76,7 +90,7 @@ def test_demo_has_the_promised_shape(db_session: Session, today: dt.date) -> Non
         [
             Scenario.PAID,
             Scenario.PAID,
-            Scenario.PENDING_CONFIRMATION,
+            Scenario.PARTIAL,
             Scenario.PROMISE,
             Scenario.UPCOMING,
             Scenario.OVERDUE,
@@ -91,11 +105,7 @@ def test_each_tenant_is_in_its_scenario(db_session: Session, today: dt.date) -> 
     for lease_id, scenario in result.leases.items():
         lease = db_session.get(Lease, lease_id)
         owed = balance(db_session, lease_id)
-        reported = db_session.scalars(
-            select(Payment).where(
-                Payment.lease_id == lease_id, Payment.status == PaymentStatus.REPORTED
-            )
-        ).all()
+        visible = load_lease_state(db_session, lease, today, "America/Santo_Domingo").visible
         promise = db_session.scalar(
             select(PaymentPromise).where(
                 PaymentPromise.lease_id == lease_id,
@@ -104,21 +114,25 @@ def test_each_tenant_is_in_its_scenario(db_session: Session, today: dt.date) -> 
         )
 
         if scenario == Scenario.PAID:
-            assert owed == 0 and not reported and promise is None
-        elif scenario == Scenario.PENDING_CONFIRMATION:
-            assert len(reported) == 1 and reported[0].amount == owed > 0
-            assert reported[0].ai_extracted["amount"] == str(owed)
-            assert promise is None
+            assert owed == 0 and promise is None
+            assert visible.state == VisibleState.UP_TO_DATE
+        elif scenario == Scenario.PARTIAL:
+            assert owed == lease.rent_amount / 2 and promise is None
+            assert visible.state == VisibleState.PENDING and visible.in_grace
+            assert visible.detail.startswith("faltan RD$14,000 · en gracia hasta")
         elif scenario == Scenario.PROMISE:
-            assert owed > 0 and not reported
-            assert promise is not None and promise.promised_date > today
+            assert owed > 0
+            assert promise is not None and promise.promised_date == today
+            assert (visible.state, visible.detail) == (VisibleState.PENDING, "acordó pagar hoy")
             assert unpaid_due_date(db_session, lease) < today
         elif scenario == Scenario.UPCOMING:
-            assert owed == lease.rent_amount and not reported and promise is None
+            assert owed == lease.rent_amount and promise is None
+            assert visible.state == VisibleState.PENDING
+            assert lease.end_date == today + dt.timedelta(days=20)
             assert unpaid_due_date(db_session, lease) > today
         elif scenario == Scenario.OVERDUE:
             assert owed > lease.rent_amount  # rent plus late fee
-            assert not reported and promise is None
+            assert promise is None and visible.state == VisibleState.OVERDUE
             assert unpaid_due_date(db_session, lease) + dt.timedelta(days=GRACE_DAYS) < today
 
 
@@ -139,18 +153,31 @@ def test_receipts_are_numbered_without_gaps(db_session: Session) -> None:
     assert org.next_receipt_number == confirmed + 1
 
 
-def test_demo_inbox_has_pending_decisions(db_session: Session) -> None:
+def test_nothing_in_the_demo_belongs_to_what_v1_turned_off(
+    db_session: Session, storage: LocalStorage
+) -> None:
     result = seed_demo(db_session, dt.date(2026, 11, 17))
-    items = db_session.scalars(
-        select(InboxItem)
-        .where(InboxItem.organization_id == result.organization_id)
-        .order_by(InboxItem.priority)
-    ).all()
+    org_id = result.organization_id
+    assert db_session.get(Organization, org_id).notice_channel == NoticeChannel.ASSISTED
+    assert count(db_session, InboxItem, org_id) == 0
 
-    assert [item.priority for item in items] == [1, 2, 3]
-    assert items[0].payment_id is not None
-    assert items[2].issue_id is not None
-    assert "RD$28,000" in items[0].summary
+    payments = db_session.scalars(select(Payment).where(Payment.organization_id == org_id)).all()
+    assert {p.source for p in payments} == {PaymentSource.OWNER_RECORDED}
+    assert {p.method for p in payments} >= {PaymentMethod.TRANSFER, PaymentMethod.CASH}
+    (voided,) = [p for p in payments if p.status == PaymentStatus.VOIDED]
+    assert voided.void_reason and len(payments) > 1
+
+    messages = db_session.scalars(select(Message).where(Message.organization_id == org_id)).all()
+    assert len(messages) == 3
+    for message in messages:
+        assert message.channel == MessageChannel.ASSISTED
+        assert "Te escribe Carmen, de Inversiones Rodríguez." in message.body
+        assert "Lucía" not in message.body and "Banco Popular" in message.body
+
+    files = db_session.scalars(select(Document).where(Document.organization_id == org_id)).all()
+    assert len(files) == 7 and len([f for f in files if f.payment_id]) == 1
+    for file in files:
+        assert check_receipt_file(storage.read(file.file_key), file.content_type).accepted
 
 
 def test_demo_cannot_be_loaded_twice(db_session: Session) -> None:

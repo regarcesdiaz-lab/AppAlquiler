@@ -142,7 +142,7 @@ class Lease(OrgScopedMixin, TimestampMixin, Base):
 
 
 class ConsentRecord(OrgScopedMixin, TimestampMixin, Base):
-    """Proof that the tenant agreed to receive messages; revoked_at is set on "BAJA"."""
+    """Proof that the tenant agreed to receive messages; revoked_at is set when they ask to stop."""
 
     __tablename__ = "consent_records"
     __table_args__ = org_table_args(

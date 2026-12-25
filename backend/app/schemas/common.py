@@ -10,6 +10,15 @@ from app.domain.phones import InvalidPhoneError, normalize_phone
 
 # Money: Decimal(12, 2), serialized as a string in JSON (never float, CLAUDE.md rule 1).
 Money = Annotated[Decimal, Field(max_digits=12, decimal_places=2)]
+
+
+class SensitiveIn(BaseModel):
+    """Changes where the tenants send their money or their messages: it needs the current
+    password, unless the owner signed in within the last 15 minutes."""
+
+    current_password: str | None = Field(default=None, max_length=256)
+
+
 PositiveMoney = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
 NonNegativeMoney = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
 

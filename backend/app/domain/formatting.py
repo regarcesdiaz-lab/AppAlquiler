@@ -34,6 +34,11 @@ def format_day_month(day: dt.date) -> str:
     return f"{day.day} de {MONTHS[day.month - 1]}"
 
 
+def format_short_date(day: dt.date) -> str:
+    """'26 dic', next to a state."""
+    return f"{day.day} {MONTHS[day.month - 1][:3]}"
+
+
 def format_long_date(day: dt.date) -> str:
     """'viernes 1 de noviembre' (long date in docs/BRAND.md)."""
     return f"{WEEKDAYS[day.weekday()]} {format_day_month(day)}"

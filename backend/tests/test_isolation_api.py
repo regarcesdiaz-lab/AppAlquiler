@@ -12,6 +12,7 @@ matrix below nor declared public, so no endpoint skips this check.
 """
 
 import re
+import uuid
 
 import pytest
 from fastapi import APIRouter, FastAPI
@@ -27,6 +28,8 @@ from tests.api_utils import Owner, Portfolio, make_owner, make_portfolio
 from tests.factories import add
 from tests.route_inventory import app_routes
 from tests.whatsapp_utils import JPEG_BYTES
+
+pytestmark = pytest.mark.usefixtures("full_automation")
 
 B_DEVICE = "ExponentPushToken[orgB]"
 
@@ -49,14 +52,26 @@ ID_ROUTES: list[tuple[str, str, dict | None]] = [
     ("GET", "/v1/leases/{lease}/timeline", None),
     ("PATCH", "/v1/leases/{lease}", {"rent_amount": "1.00"}),
     ("POST", "/v1/leases/{lease}/end", {"end_date": "2026-12-31"}),
-    ("POST", "/v1/leases/{lease}/payments/cash", {"amount": "1.00", "paid_on": "2026-01-01"}),
+    (
+        "POST",
+        "/v1/leases/{lease}/payments",
+        {"amount": "1.00", "paid_on": "2026-01-01", "method": "cash"},
+    ),
+    ("POST", "/v1/payments/{payment}/void", {"reason": "x"}),
+    ("POST", "/v1/leases/{lease}/attachments", {"form": {"type": "receipt"}}),
+    ("GET", "/v1/leases/{lease}/attachments", None),
+    ("GET", "/v1/leases/{lease}/attachments/{lease}/file", None),
+    ("POST", "/v1/leases/{lease}/opt-in", {"confirmed": True, "asked_on": "2026-01-01"}),
+    ("POST", "/v1/leases/{lease}/promises", {"promised_date": "2030-01-01"}),
     ("POST", "/v1/leases/{lease}/reminders", None),
+    ("GET", "/v1/leases/{lease}/whatsapp-link", None),
     ("GET", "/v1/leases/{lease}/portal-link", None),
     ("POST", "/v1/leases/{lease}/portal-link/regenerate", None),
     ("POST", "/v1/leases/{lease}/portal-link/revoke", None),
     ("POST", "/v1/leases/{lease}/receipts", RECEIPT_FORM),
     ("POST", "/v1/leases/{lease}/opt-out", None),
     ("POST", "/v1/notices/{notice}/sent", None),
+    ("POST", "/v1/notices/{notice}/dismiss", None),
     ("POST", "/v1/payments/{payment}/confirm", None),
     ("POST", "/v1/payments/{payment}/reject", {"reason": "x"}),
     ("POST", "/v1/inbox/{inbox_item}/resolve", {"status": "resolved"}),
@@ -110,6 +125,8 @@ SELF_ROUTES = {
     ("GET", "/v1/settings/assistant"),
     ("GET", "/v1/settings/notices"),
     ("PUT", "/v1/settings/notices"),
+    ("GET", "/v1/settings/contact"),
+    ("PUT", "/v1/settings/contact"),
     ("PUT", "/v1/settings/assistant"),
     ("POST", "/v1/settings/bank-accounts"),
     ("POST", "/v1/buildings"),
@@ -156,6 +173,11 @@ PUBLIC_ROUTES = {
     ("POST", "/dev/whatsapp/api/leases/{lease_id}/reminder"),
     ("GET", "/dev/whatsapp/api/leases/{lease_id}/portal"),
     ("POST", "/dev/whatsapp/api/notices/{message_id}/sent"),
+    ("GET", "/dev/whatsapp/api/features"),
+    ("GET", "/dev/whatsapp/api/leases/{lease_id}/whatsapp-link"),
+    ("POST", "/dev/whatsapp/api/leases/{lease_id}/payments"),
+    ("POST", "/dev/whatsapp/api/leases/{lease_id}/promises"),
+    ("POST", "/dev/whatsapp/api/payments/{payment_id}/void"),
 }
 
 
@@ -197,6 +219,8 @@ def make_ready_notice(db: Session, lease: Lease) -> Message:
 
 
 def _request(client: TestClient, method: str, path: str, headers: dict, body: dict | None):
+    if path.endswith("/payments"):
+        headers = {**headers, "Idempotency-Key": str(uuid.uuid4())}
     if body is not None and "form" in body:
         files = {"file": ("recibo.jpg", JPEG_BYTES, "image/jpeg")}
         return client.request(method, path, headers=headers, data=body["form"], files=files)
@@ -274,7 +298,7 @@ def test_export_only_contains_the_own_organization(client: TestClient, orgs, db_
 def test_singleton_writes_leave_the_other_organization_untouched(
     client: TestClient, orgs, db_session: Session
 ) -> None:
-    a, b, _, _ = orgs
+    a, b, _, pb = orgs
     b_name = b.org.name
     for method, path, body in [
         ("PATCH", "/v1/organization", {"name": "Solo A"}),
@@ -292,7 +316,8 @@ def test_singleton_writes_leave_the_other_organization_untouched(
     assert client.get("/v1/settings/rule-set", headers=b.headers).json()["template"] == "standard"
     assert client.get("/v1/me", headers=b.headers).json()["full_name"] != "Dueña A"
     # Same tenant phone in both organizations is allowed (unique per organization only).
-    assert client.get("/v1/home", headers=b.headers).json()["counts"]["pending_confirmation"] == 1
+    (notice,) = client.get("/v1/home", headers=b.headers).json()["today"]["notices"]
+    assert notice["lease_id"] == str(pb.lease.id)
 
 
 # -- the tenant's portal -----------------------------------------------------------------------

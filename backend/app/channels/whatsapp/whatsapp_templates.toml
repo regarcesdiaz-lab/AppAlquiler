@@ -11,11 +11,17 @@
 #   "v1:<action>:<lease_id>", so a tap always comes back to the right contract.
 # - A button with url = "portal" opens the tenant's page: Meta approves the fixed part
 #   (<PORTAL_URL>/i/) and each send adds the lease's token. It goes after the quick replies.
-# - Assisted mode (the owner sends the notice from their own WhatsApp): every template the
-#   business starts also has "tu_asistido" and "usted_asistido", with the same variables plus
-#   {{enlace}}, the tenant's page. The tenant answers to the owner's number, so these texts never
-#   ask to reply MENÚ, BAJA or ALTA, or to send anything "por aquí" / "por este número".
-#   "footer = true" adds [assisted_footer] instead of [footer]. These texts don't go to Meta.
+# - Assisted mode (v1: the owner sends the notice from their own WhatsApp): every template the
+#   business starts also has "tu_asistido" and "usted_asistido", written in the first person and
+#   signed by the owner. They never go to Meta and declare their own "assisted_variables":
+#     nombre, firma, unidad, apartamento, deuda, fecha, hasta, dias, monto, periodo, numero
+#   {{firma}} is mandatory: "Carmen, de Inversiones Rodríguez". It always closes its sentence.
+#   {{unidad}} is "Apto 302"; {{apartamento}} adds the property: "Apto 302, Torre Mirador".
+#   {{deuda}} comes from [assisted.phrases], so a partial payment never reads as the whole rent.
+#   "assisted_payment = true" adds where to pay (nothing when there are no accounts) and asks for
+#   the receipt; "footer = true" adds how to stop the notices. Both come from [assisted.<tone>].
+#   The tenant answers in the owner's chat: "por aquí" is right, but MENÚ, BAJA, ALTA, the
+#   assistant's name, "enlace" and "portal" are rejected.
 # - Export for Meta: python -m scripts.export_whatsapp_templates
 
 language = "es"
@@ -25,9 +31,27 @@ category = "UTILITY"
 tu = "Responde BAJA si no quieres recibir mensajes."
 usted = "Responda BAJA si no desea recibir mensajes."
 
-[assisted_footer]
-tu = "Si no quieres recibir avisos, entra a tu enlace y toca \"Dejar de recibir avisos\"."
-usted = "Si no desea recibir avisos, entre a su enlace y toque \"Dejar de recibir avisos\"."
+[assisted.phrases]
+debt = "La renta de {{unidad}}, por {{monto}},"
+debt_partial = "Lo que falta de la renta de {{unidad}}, {{monto}},"
+account_own = "{{banco}}, {{tipo}}, No. {{numero}}, a mi nombre, {{titular}}"
+account_other = "{{banco}}, {{tipo}}, No. {{numero}}, a nombre de {{titular}}"
+savings = "ahorros"
+checking = "corriente"
+# What the tenant says to the owner when they open the link or the QR.
+greeting = "Hola, soy {{nombre}}, de {{apartamento}}."
+
+[assisted.tu]
+pay_one = "Puedes transferir a {{cuenta}}."
+pay_many = "Puedes transferir a cualquiera de estas cuentas:"
+receipt = "Cuando pagues, envíame el comprobante por aquí."
+stop = "Si no quieres recibir estos avisos, dímelo por aquí."
+
+[assisted.usted]
+pay_one = "Puede transferir a {{cuenta}}."
+pay_many = "Puede transferir a cualquiera de estas cuentas:"
+receipt = "Cuando pague, envíeme el comprobante por aquí."
+stop = "Si no desea recibir estos avisos, dígamelo por aquí."
 
 [templates.bienvenida]
 kind = "welcome"
@@ -37,8 +61,10 @@ buttons = [{ text = "Ver opciones", action = "menu" }, { text = "Ver mi cuenta",
 example = { nombre = "María", asistente = "Lucía", propietario = "Inversiones Rodríguez", apartamento = "Apto 3B, Residencial Sol" }
 tu = "Hola, {{nombre}}. Soy {{asistente}}, asistente de {{propietario}} para el alquiler de {{apartamento}}. Por este número te llegarán los avisos de pago y tus recibos, y aquí mismo puedes enviar tus comprobantes. Escribe MENÚ cuando necesites algo."
 usted = "Saludos, {{nombre}}. Soy {{asistente}}, asistente de {{propietario}} para el alquiler de {{apartamento}}. Por este número le llegarán los avisos de pago y sus recibos, y aquí mismo puede enviar sus comprobantes. Escriba MENÚ cuando necesite algo."
-tu_asistido = "Hola, {{nombre}}. Soy {{asistente}}, asistente de {{propietario}} para el alquiler de {{apartamento}}. En este enlace puedes ver tu balance, los datos para pagar y subir tus comprobantes: {{enlace}}\nGuárdalo, es personal."
-usted_asistido = "Saludos, {{nombre}}. Soy {{asistente}}, asistente de {{propietario}} para el alquiler de {{apartamento}}. En este enlace puede ver su balance, los datos para pagar y subir sus comprobantes: {{enlace}}\nGuárdelo, es personal."
+assisted_variables = ["nombre", "firma", "apartamento"]
+assisted_payment = true
+tu_asistido = "Hola, {{nombre}}. Soy {{firma}}. Por aquí te enviaré los avisos de la renta de {{apartamento}}."
+usted_asistido = "Saludos, {{nombre}}. Soy {{firma}}. Por aquí le enviaré los avisos de la renta de {{apartamento}}."
 
 [templates.aviso_amable]
 kind = "collection_reminder"
@@ -48,8 +74,10 @@ buttons = [{ text = "Ya pagué", action = "paid" }, { text = "Pagaré en otra fe
 example = { nombre = "María", asistente = "Lucía", propietario = "Inversiones Rodríguez", apartamento = "Apto 3B, Residencial Sol", monto = "RD$25,000", fecha = "viernes 1 de noviembre" }
 tu = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. Te recordamos que la renta de {{apartamento}}, por {{monto}}, vence el {{fecha}}. Si ya pagaste, envíanos el comprobante por aquí."
 usted = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. Le recordamos que la renta de {{apartamento}}, por {{monto}}, vence el {{fecha}}. Si ya pagó, envíenos el comprobante por aquí."
-tu_asistido = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. Te recordamos que la renta de {{apartamento}}, por {{monto}}, vence el {{fecha}}. Si ya pagaste, sube el comprobante en tu enlace: {{enlace}}"
-usted_asistido = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. Le recordamos que la renta de {{apartamento}}, por {{monto}}, vence el {{fecha}}. Si ya pagó, suba el comprobante en su enlace: {{enlace}}"
+assisted_variables = ["nombre", "firma", "deuda", "fecha"]
+assisted_payment = true
+tu_asistido = "Hola, {{nombre}}. Te escribe {{firma}}. {{deuda}} vence el {{fecha}}."
+usted_asistido = "Saludos, {{nombre}}. Le escribe {{firma}}. {{deuda}} vence el {{fecha}}."
 
 [templates.aviso_dia_pago]
 kind = "collection_reminder"
@@ -59,8 +87,52 @@ buttons = [{ text = "Ya pagué", action = "paid" }, { text = "Pagaré en otra fe
 example = { nombre = "María", asistente = "Lucía", propietario = "Inversiones Rodríguez", apartamento = "Apto 3B, Residencial Sol", monto = "RD$25,000" }
 tu = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. Hoy vence la renta de {{apartamento}}, por {{monto}}. Si ya pagaste, envíanos el comprobante por aquí. Gracias."
 usted = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. Hoy vence la renta de {{apartamento}}, por {{monto}}. Si ya pagó, envíenos el comprobante por aquí. Gracias."
-tu_asistido = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. Hoy vence la renta de {{apartamento}}, por {{monto}}. Si ya pagaste, sube el comprobante en tu enlace: {{enlace}}\nGracias."
-usted_asistido = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. Hoy vence la renta de {{apartamento}}, por {{monto}}. Si ya pagó, suba el comprobante en su enlace: {{enlace}}\nGracias."
+assisted_variables = ["nombre", "firma", "deuda"]
+assisted_payment = true
+tu_asistido = "Hola, {{nombre}}. Te escribe {{firma}}. {{deuda}} vence hoy."
+usted_asistido = "Saludos, {{nombre}}. Le escribe {{firma}}. {{deuda}} vence hoy."
+
+# Due date passed, still within the grace days: never says the tenant is late.
+[templates.aviso_gracia]
+kind = "collection_reminder"
+footer = true
+variables = ["nombre", "asistente", "propietario", "apartamento", "monto", "fecha"]
+buttons = [{ text = "Ya pagué", action = "paid" }, { text = "Pagaré en otra fecha", action = "pay_later" }]
+example = { nombre = "María", asistente = "Lucía", propietario = "Inversiones Rodríguez", apartamento = "Apto 3B, Residencial Sol", monto = "RD$25,000", fecha = "viernes 1 de noviembre" }
+tu = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}}, por {{monto}}, venció el {{fecha}}. Si ya pagaste, envíanos el comprobante por aquí."
+usted = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}}, por {{monto}}, venció el {{fecha}}. Si ya pagó, envíenos el comprobante por aquí."
+assisted_variables = ["nombre", "firma", "deuda", "fecha"]
+assisted_payment = true
+tu_asistido = "Hola, {{nombre}}. Te escribe {{firma}}. {{deuda}} venció el {{fecha}}."
+usted_asistido = "Saludos, {{nombre}}. Le escribe {{firma}}. {{deuda}} venció el {{fecha}}."
+
+# The same, when the contract includes a late fee and the rules charge one.
+[templates.aviso_gracia_mora]
+kind = "collection_reminder"
+footer = true
+variables = ["nombre", "asistente", "propietario", "apartamento", "monto", "fecha", "hasta"]
+buttons = [{ text = "Ya pagué", action = "paid" }, { text = "Pagaré en otra fecha", action = "pay_later" }]
+example = { nombre = "María", asistente = "Lucía", propietario = "Inversiones Rodríguez", apartamento = "Apto 3B, Residencial Sol", monto = "RD$25,000", fecha = "viernes 1 de noviembre", hasta = "lunes 4 de noviembre" }
+tu = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}}, por {{monto}}, venció el {{fecha}}. Puedes pagar sin mora hasta el {{hasta}}. Si ya pagaste, envíanos el comprobante por aquí."
+usted = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}}, por {{monto}}, venció el {{fecha}}. Puede pagar sin mora hasta el {{hasta}}. Si ya pagó, envíenos el comprobante por aquí."
+assisted_variables = ["nombre", "firma", "deuda", "fecha", "hasta"]
+assisted_payment = true
+tu_asistido = "Hola, {{nombre}}. Te escribe {{firma}}. {{deuda}} venció el {{fecha}}. Puedes pagar sin mora hasta el {{hasta}}."
+usted_asistido = "Saludos, {{nombre}}. Le escribe {{firma}}. {{deuda}} venció el {{fecha}}. Puede pagar sin mora hasta el {{hasta}}."
+
+# The day the tenant agreed to pay. The amount is everything owed: other months and late fees.
+[templates.aviso_fecha_acordada]
+kind = "collection_reminder"
+footer = true
+variables = ["nombre", "asistente", "propietario", "apartamento", "monto"]
+buttons = [{ text = "Ya pagué", action = "paid" }, { text = "Pagaré en otra fecha", action = "pay_later" }]
+example = { nombre = "María", asistente = "Lucía", propietario = "Inversiones Rodríguez", apartamento = "Apto 3B, Residencial Sol", monto = "RD$25,000" }
+tu = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. Hoy es la fecha que acordamos para el pago pendiente de {{apartamento}}, {{monto}}. Si ya pagaste, envíanos el comprobante por aquí."
+usted = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. Hoy es la fecha que acordamos para el pago pendiente de {{apartamento}}, {{monto}}. Si ya pagó, envíenos el comprobante por aquí."
+assisted_variables = ["nombre", "firma", "unidad", "monto"]
+assisted_payment = true
+tu_asistido = "Hola, {{nombre}}. Te escribe {{firma}}. Hoy es la fecha que acordamos para el pago pendiente de {{unidad}}, {{monto}}."
+usted_asistido = "Saludos, {{nombre}}. Le escribe {{firma}}. Hoy es la fecha que acordamos para el pago pendiente de {{unidad}}, {{monto}}."
 
 [templates.aviso_firme]
 kind = "collection_reminder"
@@ -70,8 +142,10 @@ buttons = [{ text = "Ya pagué", action = "paid" }, { text = "Pagaré en otra fe
 example = { nombre = "María", asistente = "Lucía", propietario = "Inversiones Rodríguez", apartamento = "Apto 3B, Residencial Sol", dias = "5 días", monto = "RD$25,000" }
 tu = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}} tiene {{dias}} de atraso y el balance pendiente es {{monto}}. Te pedimos ponerte al día lo antes posible. Si ya pagaste, envíanos el comprobante por aquí."
 usted = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}} tiene {{dias}} de atraso y el balance pendiente es {{monto}}. Le pedimos ponerse al día lo antes posible. Si ya pagó, envíenos el comprobante por aquí."
-tu_asistido = "Hola, {{nombre}}. Te escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}} tiene {{dias}} de atraso y el balance pendiente es {{monto}}. Te pedimos ponerte al día lo antes posible. Si ya pagaste, sube el comprobante en tu enlace: {{enlace}}"
-usted_asistido = "Saludos, {{nombre}}. Le escribe {{asistente}}, de {{propietario}}. La renta de {{apartamento}} tiene {{dias}} de atraso y el balance pendiente es {{monto}}. Le pedimos ponerse al día lo antes posible. Si ya pagó, suba el comprobante en su enlace: {{enlace}}"
+assisted_variables = ["nombre", "firma", "unidad", "dias", "monto"]
+assisted_payment = true
+tu_asistido = "Hola, {{nombre}}. Te escribe {{firma}}. La renta de {{unidad}} tiene {{dias}} de atraso y el balance pendiente es {{monto}}. Te pido que te pongas al día lo antes posible."
+usted_asistido = "Saludos, {{nombre}}. Le escribe {{firma}}. La renta de {{unidad}} tiene {{dias}} de atraso y el balance pendiente es {{monto}}. Le pido que se ponga al día lo antes posible."
 
 [templates.comprobante_recibido]
 kind = "reply"
@@ -89,8 +163,9 @@ variables = ["nombre", "propietario", "monto", "periodo", "numero"]
 example = { nombre = "María", propietario = "Inversiones Rodríguez", monto = "RD$25,000", periodo = "noviembre 2026", numero = "0042" }
 tu = "Hola, {{nombre}}. {{propietario}} confirmó tu pago de {{monto}} correspondiente a {{periodo}}. Te enviamos el recibo No. {{numero}}. Guárdalo como constancia. Gracias."
 usted = "Saludos, {{nombre}}. {{propietario}} confirmó su pago de {{monto}} correspondiente a {{periodo}}. Le enviamos el recibo No. {{numero}}. Guárdelo como constancia. Gracias."
-tu_asistido = "Hola, {{nombre}}. {{propietario}} confirmó tu pago de {{monto}} correspondiente a {{periodo}}, recibo No. {{numero}}. Puedes verlo en tu enlace: {{enlace}}"
-usted_asistido = "Saludos, {{nombre}}. {{propietario}} confirmó su pago de {{monto}} correspondiente a {{periodo}}, recibo No. {{numero}}. Puede verlo en su enlace: {{enlace}}"
+assisted_variables = ["nombre", "firma", "monto", "periodo", "numero"]
+tu_asistido = "Hola, {{nombre}}. Te escribe {{firma}}. Recibí tu pago de {{monto}} correspondiente a {{periodo}}. Tu recibo es el No. {{numero}}. Gracias."
+usted_asistido = "Saludos, {{nombre}}. Le escribe {{firma}}. Recibí su pago de {{monto}} correspondiente a {{periodo}}. Su recibo es el No. {{numero}}. Gracias."
 
 [templates.promesa_confirmada]
 kind = "promise_confirmation"

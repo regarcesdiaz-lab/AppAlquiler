@@ -33,9 +33,19 @@ from app.models.enums import (
 )
 from app.services import portal
 from app.services.messaging import apply_status, notice_channel, notice_expiry, send_welcome
-from tests.api_utils import Owner, Portfolio, lease_payload, make_owner, make_portfolio, ok
+from tests.api_utils import (
+    Owner,
+    Portfolio,
+    lease_payload,
+    make_owner,
+    make_portfolio,
+    ok,
+    record_payment,
+)
 from tests.factories import add, make_rule_set, make_unit
 from tests.whatsapp_utils import JPEG_BYTES, inbound, outbound
+
+pytestmark = pytest.mark.usefixtures("full_automation")
 
 SD = ZoneInfo("America/Santo_Domingo")
 HOLIDAY_10AM = dt.datetime(2026, 11, 9, 10, 0, tzinfo=SD)
@@ -103,26 +113,25 @@ def test_reminder_waits_for_the_owner_with_its_wa_me_link(
     client: TestClient, db_session: Session, owner: Owner, portfolio: Portfolio, whatsapp
 ) -> None:
     notice = prepared(client, owner, portfolio)
-    link = portal.url_for(portal.ensure_link(db_session, portfolio.lease))
     assert notice["can_send"] is True and notice["warning"] is None and notice["reason"] is None
-    assert notice["text"].startswith("Hola, María. Te escribe Asistente, de ")
-    assert "tiene 22 días de atraso y el balance pendiente es RD$25,000." in notice["text"]
-    assert link in notice["text"]
-    assert notice["text"].endswith(
-        'Si no quieres recibir avisos, entra a tu enlace y toca "Dejar de recibir avisos".'
+    first_name = owner.user.full_name.split()[0]
+    assert notice["text"] == (
+        f"Hola, María. Te escribe {first_name}, de {owner.org.name}. La renta de Apto 1A tiene "
+        "22 días de atraso y el balance pendiente es RD$25,000. Te pido que te pongas al día lo "
+        "antes posible. Puedes transferir a Banco Popular, ahorros, No. 7801234567, a nombre de "
+        "Dueña. Cuando pagues, envíame el comprobante por aquí. "
+        "Si no quieres recibir estos avisos, dímelo por aquí."
     )
     url = urlsplit(notice["whatsapp_url"])
     assert (url.netloc, url.path) == ("wa.me", "/18095550101")
     assert parse_qs(url.query)["text"] == [notice["text"]]
-    # Nothing left the platform, and the stored copy has no link.
+    # Nothing left the platform.
     assert outbound(whatsapp, portfolio.tenant.phone) == []
     message = db_session.get(Message, notice["message_id"])
-    assert message.channel == MessageChannel.ASSISTED and link not in message.body
-    assert "(su enlace personal)" in message.body
+    assert message.channel == MessageChannel.ASSISTED and message.body == notice["text"]
 
     start = home(client, owner)
-    assert start["notices_today"] == 1
-    assert "notice_ready" not in {i["type"] for i in start["inbox"]}  # its own group
+    assert start["today"]["notices"] == [notice]
     assert [n["message_id"] for n in notices(client, owner)] == [notice["message_id"]]
 
 
@@ -138,7 +147,7 @@ def test_only_the_owner_can_say_it_was_sent(
     (event,) = events(db_session, portfolio, "notice.sent_by_owner")
     assert event.actor_type == ActorType.OWNER
     assert db_session.get(InboxItem, notice["inbox_item_id"]).status == InboxItemStatus.RESOLVED
-    assert notices(client, owner) == [] and home(client, owner)["notices_today"] == 0
+    assert notices(client, owner) == [] and home(client, owner)["today"]["notices"] == []
     # It counts: the tenant already got today's reminder.
     again = remind(client, owner, portfolio)
     assert again.status_code == 409 and again.json()["detail"]["reasons"] == ["daily_limit"]
@@ -232,7 +241,7 @@ def test_the_rules_block_the_same_in_both_channels(
     response = remind(client, owner, portfolio)
     assert response.status_code == 409, response.text
     assert case in response.json()["detail"]["reasons"]
-    assert home(client, owner)["notices_today"] == 0  # nothing is prepared either
+    assert home(client, owner)["today"]["notices"] == []  # nothing is prepared either
 
 
 def test_welcome_outside_hours_becomes_a_notice_when_the_window_opens(
@@ -247,7 +256,8 @@ def test_welcome_outside_hours_becomes_a_notice_when_the_window_opens(
     job_runner.run_future(db_session)
     (notice,) = notices(client, owner)
     assert notice["kind"] == "welcome"
-    assert notice["text"].startswith("Hola, José. Soy Asistente, asistente de ")
+    first_name = owner.user.full_name.split()[0]
+    assert notice["text"].startswith(f"Hola, José. Soy {first_name}, de {owner.org.name}. ")
     assert outbound(whatsapp, "+18295550102") == []
 
 
@@ -279,7 +289,7 @@ def test_a_payment_or_a_receipt_cancels_the_reminder(
         token = portal.token_for(portal.ensure_link(db_session, portfolio.lease))
         ok(client, "POST", "/v1/portal/receipts", {"X-Portal-Token": token}, files=files)
     elif what == "cash":
-        ok(client, "POST", f"{lease_path}/payments/cash", owner.headers, json=CASH)
+        assert record_payment(client, owner, portfolio.lease).status_code == 201
     else:
         ok(client, "POST", f"{lease_path}/receipts", owner.headers, data=CASH, files=files)
     assert notices(client, owner) == []
@@ -310,7 +320,7 @@ def test_reminders_expire_at_midnight_and_do_not_pile_up(
     assert dt.datetime.fromisoformat(first["expires_at"]) == TUESDAY_MIDNIGHT
     freeze_time(TUESDAY_10AM)
     # Hidden even if the job that closes it got lost.
-    assert notices(client, owner) == [] and home(client, owner)["notices_today"] == 0
+    assert notices(client, owner) == [] and home(client, owner)["today"]["notices"] == []
     late = client.post(f"/v1/notices/{first['message_id']}/sent", headers=owner.headers)
     assert late.status_code == 409 and late.json()["detail"]["code"] == "notice_expired"
 

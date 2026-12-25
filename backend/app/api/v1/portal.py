@@ -5,6 +5,9 @@ organization come only from the token: no route here takes an id, so there is no
 or to mix up. Cookies and bearer tokens of the owner mean nothing here, and the portal token
 means nothing in the rest of the API.
 
+Off in v1: every route answers 404 without PORTAL_ENABLED. They stay in the OpenAPI schema because
+the portal's code in mobile/ is typed against it.
+
 Every action calls the service WhatsApp uses (app.services.tenant_actions) and shows its answer.
 """
 
@@ -16,7 +19,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.deps import DbSession, client_ip
+from app.api.deps import PORTAL_ONLY, DbSession, client_ip
 from app.api.errors import ErrorResponse, api_error, too_many_attempts
 from app.channels.whatsapp.templates import Tone
 from app.core.rate_limit import (
@@ -44,7 +47,7 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {"model": ErrorResponse, "description": "The link doesn't work (any reason)"},
     429: {"model": ErrorResponse, "description": "Too many attempts"},
 }
-router = APIRouter(prefix="/portal", tags=["portal"], responses=RESPONSES)
+router = APIRouter(prefix="/portal", tags=["portal"], responses=RESPONSES, dependencies=PORTAL_ONLY)
 
 Limiter = Annotated[RateLimiter, Depends(get_rate_limiter)]
 

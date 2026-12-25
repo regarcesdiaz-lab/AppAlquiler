@@ -46,6 +46,8 @@ from tests.whatsapp_utils import (
     outbound,
 )
 
+pytestmark = pytest.mark.usefixtures("full_automation")
+
 SD = ZoneInfo("America/Santo_Domingo")
 MONDAY_10AM = dt.datetime(2026, 11, 23, 10, 0, tzinfo=SD)
 PHONE = "+18095550101"

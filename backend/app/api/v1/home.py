@@ -1,37 +1,38 @@
-"""Inicio: collected vs expected this month, counts by state, open items and the tenant list
+"""Inicio: collected vs expected this month, counts by state, what to do today and the tenant list
 ordered by urgency. Summary numbers cover the whole organization; filters apply to the list."""
 
 import datetime as dt
 import uuid
 from decimal import Decimal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.api.deps import CurrentAuth, DbSession, get_owned
+from app.api.deps import AUTOMATION_ONLY, CurrentAuth, DbSession, get_owned
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict
 from app.core.timezone import local_today, utc_now
 from app.domain.ledger import ZERO
 from app.domain.periods import period_of
-from app.domain.status import HomeRow, TenantState, TenantStatus, sort_by_urgency
+from app.domain.visible_status import VACANT, HomeRow, VisibleState, sort_by_urgency
 from app.models import Building, InboxItem, Lease, Message, Organization, Tenant, Unit
 from app.models.enums import ActorType, InboxItemStatus, InboxItemType
-from app.schemas.properties import InboxItemOut
+from app.schemas.common import ApiModel
+from app.schemas.notices import NoticeOut
+from app.schemas.properties import InboxItemOut, StatusOut
 from app.services.lease_state import load_lease_states
-from app.services.messaging import cancel_notice
-from app.services.notices import count_notices
+from app.services.messaging import apartment_label, cancel_notice
+from app.services.notices import list_notices
 from app.services.timeline import record_event
+from app.services.today import things_to_do
 
 router = APIRouter(tags=["home"], responses=COMMON_RESPONSES)
 
 
 class StateCounts(BaseModel):
     overdue: int = 0
-    pending_confirmation: int = 0
-    promise: int = 0
-    upcoming: int = 0
-    paid: int = 0
+    pending: int = 0
+    up_to_date: int = 0
     vacant: int = 0
 
 
@@ -45,11 +46,31 @@ class HomeRowOut(BaseModel):
     tenant_name: str | None
     tenant_phone: str | None
     rent_amount: Decimal | None
-    state: TenantState
-    in_grace: bool
-    amount_due: Decimal
-    days_late: int
+    status: StatusOut
     next_due_on: dt.date | None
+
+
+class TodayItemOut(ApiModel):
+    lease_id: uuid.UUID
+    tenant_name: str
+    apartment: str
+    summary: str
+    date: dt.date
+    amount_due: Decimal
+
+
+class TodayOut(ApiModel):
+    """What to do today: it replaces the old list of pending items."""
+
+    total: int
+    # Notices ready to send, the same as GET /v1/notices.
+    notices: list[NoticeOut]
+    # Agreed dates that are today, with something still owed.
+    agreed_dates: list[TodayItemOut]
+    # Contracts that end in 30 days or less, or ended and are still active.
+    leases_ending: list[TodayItemOut]
+    # Still unpaid after the rules' escalation days.
+    long_overdue: list[TodayItemOut]
 
 
 class HomeOut(BaseModel):
@@ -57,9 +78,7 @@ class HomeOut(BaseModel):
     expected: Decimal
     collected: Decimal
     counts: StateCounts
-    # "Avisos de hoy (N)": GET /v1/notices has them; they are not in ``inbox``.
-    notices_today: int
-    inbox: list[InboxItemOut]
+    today: TodayOut
     rows: list[HomeRowOut]
 
 
@@ -67,7 +86,8 @@ class HomeOut(BaseModel):
 def get_home(
     auth: CurrentAuth,
     db: DbSession,
-    state: TenantState | None = None,
+    response: Response,
+    state: VisibleState | None = None,
     building_id: uuid.UUID | None = None,
     q: str | None = None,
 ) -> HomeOut:
@@ -92,15 +112,18 @@ def get_home(
     expected = collected = ZERO
     counts = StateCounts()
     rows: list[HomeRow[HomeRowOut]] = []
+    current: list[tuple[Lease, str, str]] = []
     for unit, building in units:
         lease, tenant = lease_by_unit.get(unit.id, (None, None))
         lease_state = states.get(lease.id) if lease else None
-        status_ = lease_state.status if lease_state else TenantStatus(TenantState.VACANT)
+        visible = lease_state.visible if lease_state else VACANT
         if lease_state:
             exp, col = lease_state.expected_and_collected(period)
             expected += exp
             collected += col
-        setattr(counts, status_.state.value, getattr(counts, status_.state.value) + 1)
+        setattr(counts, visible.state.value, getattr(counts, visible.state.value) + 1)
+        if lease and tenant:
+            current.append((lease, tenant.full_name, apartment_label(unit, building)))
         item = HomeRowOut(
             unit_id=unit.id,
             unit_code=unit.code,
@@ -111,16 +134,13 @@ def get_home(
             tenant_name=tenant.full_name if tenant else None,
             tenant_phone=tenant.phone if tenant else None,
             rent_amount=lease.rent_amount if lease else None,
-            state=status_.state,
-            in_grace=status_.in_grace,
-            amount_due=status_.amount_due,
-            days_late=status_.days_late,
+            status=StatusOut.of(visible),
             next_due_on=lease_state.next_due_on() if lease_state else None,
         )
-        rows.append(HomeRow(status_, item, tiebreak=f"{item.tenant_name or ''}|{unit.code}"))
+        rows.append(HomeRow(visible, item, tiebreak=f"{item.tenant_name or ''}|{unit.code}"))
 
     def keep(row: HomeRowOut) -> bool:
-        if state is not None and row.state != state:
+        if state is not None and row.status.state != state:
             return False
         if building_id is not None and row.building_id != building_id:
             return False
@@ -132,22 +152,24 @@ def get_home(
             return needle in haystack
         return True
 
-    inbox = db.scalars(
-        select(InboxItem)
-        .where(
-            InboxItem.organization_id == org.id,
-            InboxItem.status == InboxItemStatus.OPEN,
-            InboxItem.type != InboxItemType.NOTICE_READY,
-        )
-        .order_by(InboxItem.priority, InboxItem.created_at)
-    ).all()
+    notices = [NoticeOut.of(view) for view in list_notices(db, org.id)]
+    todo = things_to_do(current, states, today)
+    response.headers["Cache-Control"] = "no-store"  # tenants, balances and account numbers
     return HomeOut(
         period=period,
         expected=expected,
         collected=collected,
         counts=counts,
-        notices_today=count_notices(db, org.id),
-        inbox=[InboxItemOut.model_validate(i) for i in inbox],
+        today=TodayOut(
+            total=len(notices)
+            + len(todo.agreed_dates)
+            + len(todo.leases_ending)
+            + len(todo.long_overdue),
+            notices=notices,
+            agreed_dates=[TodayItemOut.model_validate(i) for i in todo.agreed_dates],
+            leases_ending=[TodayItemOut.model_validate(i) for i in todo.leases_ending],
+            long_overdue=[TodayItemOut.model_validate(i) for i in todo.long_overdue],
+        ),
         rows=[r.item for r in sort_by_urgency(rows) if keep(r.item)],
     )
 
@@ -161,6 +183,8 @@ class InboxResolveIn(BaseModel):
     "/inbox/{inbox_item_id}/resolve",
     response_model=InboxItemOut,
     operation_id="resolveInboxItem",
+    include_in_schema=False,
+    dependencies=AUTOMATION_ONLY,
     responses={409: {"model": ErrorResponse}},
 )
 def resolve_inbox_item(

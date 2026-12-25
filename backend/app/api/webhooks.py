@@ -6,7 +6,7 @@
   sha256=<hex HMAC-SHA256>``). Statuses update at once; messages go to the queue, so Meta gets
   its 200 quickly.
 
-Not in the OpenAPI schema: only Meta calls these routes.
+Not in the OpenAPI schema: only Meta calls these routes. Off (404) without AUTOMATION_ENABLED.
 """
 
 import hashlib
@@ -18,13 +18,13 @@ from fastapi import APIRouter, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response
 
-from app.api.deps import DbSession
+from app.api.deps import AUTOMATION_ONLY, DbSession
 from app.core.config import get_settings
 from app.services.inbound import handle_webhook_payload
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/webhooks", include_in_schema=False)
+router = APIRouter(prefix="/webhooks", include_in_schema=False, dependencies=AUTOMATION_ONLY)
 SIGNATURE_HEADER = "X-Hub-Signature-256"
 
 

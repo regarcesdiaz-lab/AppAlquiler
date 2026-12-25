@@ -13,6 +13,8 @@ from app.models.enums import InboxItemStatus, InboxItemType, PaymentStatus
 from tests.api_utils import Owner, Portfolio, make_owner, make_portfolio, ok
 from tests.whatsapp_utils import JPEG_BYTES, inbound
 
+pytestmark = pytest.mark.usefixtures("full_automation")
+
 SD = ZoneInfo("America/Santo_Domingo")
 FRIDAY_10AM = dt.datetime(2026, 11, 27, 10, 0, tzinfo=SD)
 TUESDAY_4PM = dt.datetime(2026, 12, 1, 16, 0, tzinfo=SD)
@@ -94,8 +96,8 @@ def test_an_unreviewed_receipt_does_not_stop_the_collection_for_good(
         "El comprobante de María Fernández lleva 3 días hábiles sin revisar. "
         "Los recordatorios se reanudaron. Revísalo en su ficha."
     )
-    home = ok(client, "GET", "/v1/home", owner.headers).json()
-    assert home["inbox"][0]["id"] == str(item.id)
+    detail = ok(client, "GET", f"/v1/leases/{portfolio.lease.id}", owner.headers).json()
+    assert detail["pending_action"]["id"] == str(item.id)
     events = db_session.scalars(
         select(TimelineEvent.event_type).where(TimelineEvent.lease_id == portfolio.lease.id)
     ).all()

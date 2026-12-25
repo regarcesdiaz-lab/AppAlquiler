@@ -19,6 +19,8 @@ from tests.api_utils import Owner, lease_payload, make_owner, make_portfolio, ok
 from tests.factories import add, make_rule_set, make_unit
 from tests.whatsapp_utils import inbound, outbound
 
+pytestmark = pytest.mark.usefixtures("full_automation")
+
 SD = ZoneInfo("America/Santo_Domingo")
 MONDAY_10AM = dt.datetime(2026, 11, 23, 10, 0, tzinfo=SD)
 SATURDAY_7_30PM = dt.datetime(2026, 11, 28, 19, 30, tzinfo=SD)

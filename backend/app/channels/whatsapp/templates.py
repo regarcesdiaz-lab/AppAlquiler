@@ -7,6 +7,7 @@ template that Meta would reject, or a variable without a value, fails before any
 
 import re
 import tomllib
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -28,13 +29,32 @@ VARIABLE = re.compile(r"\{\{\s*([a-z][a-z0-9_]*)\s*\}\}")
 ADJACENT_VARIABLES = re.compile(r"\}\}\s*\{\{")
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
-# The tenant's portal link, only in assisted texts. Its value is a key to the lease, so it is
-# filled in when the text is shown or sent, never when it is stored.
-LINK_VARIABLE = "enlace"
+# The tenant's portal link in automatic session messages. Its value is a key to the lease, so it
+# is filled in when the text is sent, never when it is stored.
 LINK_PLACEHOLDER = "{{enlace}}"
-# Only make sense when the tenant writes to the central number (checked in assisted texts).
+
+# What an assisted text may say about the lease. Neither the assistant nor the portal exist there.
+ASSISTED_VARIABLES = frozenset(
+    {
+        "nombre",
+        "firma",
+        "unidad",
+        "apartamento",
+        "deuda",
+        "fecha",
+        "hasta",
+        "dias",
+        "monto",
+        "periodo",
+        "numero",
+    }
+)
+SIGNATURE_VARIABLE = "firma"
+# Words that only work with the central number, and what v1 doesn't have.
 CENTRAL_NUMBER_WORDS = re.compile(r"\b(MENÚ|MENU|BAJA|ALTA)\b")
-CENTRAL_NUMBER_PHRASES = ("por este número", "por aquí", "número central")
+NOT_IN_ASSISTED = re.compile(
+    r"\b(enlaces?|portal|asistente|por este número|número central)\b", re.I
+)
 
 # Meta limits (WhatsApp Cloud API).
 TEMPLATE_BODY_MAX = 1024
@@ -93,14 +113,17 @@ class TemplateButton(_Strict):
 
 
 def check_assisted_text(label: str, text: str) -> None:
-    """The owner sends it from their own number: nothing may ask to answer the central one."""
-    lowered = text.lower()
-    found = CENTRAL_NUMBER_WORDS.search(text)
-    phrase = next((p for p in CENTRAL_NUMBER_PHRASES if p in lowered), None)
-    if found or phrase:
-        raise ValueError(
-            f"{label}: {found.group(0) if found else phrase!r} only works with the central number"
-        )
+    """The owner sends it from their own chat, where only the two of them talk."""
+    found = CENTRAL_NUMBER_WORDS.search(text) or NOT_IN_ASSISTED.search(text)
+    if found:
+        raise ValueError(f"{label}: {found.group(0)!r} has no place in the owner's own chat")
+
+
+def check_phrase(label: str, text: str, variables: set[str]) -> None:
+    used = set(variables_in(text))
+    if used != variables:
+        raise ValueError(f"{label}: variables {sorted(used)} != {sorted(variables)}")
+    check_assisted_text(label, text)
 
 
 class TemplateDef(_Strict):
@@ -114,6 +137,8 @@ class TemplateDef(_Strict):
     tu: str
     usted: str
     # Assisted mode: required in every template the business starts.
+    assisted_variables: tuple[str, ...] = ()
+    assisted_payment: bool = False  # adds where to pay and asks for the receipt
     tu_asistido: str | None = None
     usted_asistido: str | None = None
 
@@ -161,10 +186,12 @@ class TemplateDef(_Strict):
                 if self.kind in BUSINESS_INITIATED:
                     raise ValueError(f"{label}: missing text for assisted mode")
                 continue
-            used = sorted(set(variables_in(text)))
-            if used != sorted({*self.variables, LINK_VARIABLE}):
-                raise ValueError(f"{label}: variables {used} must be the template's plus enlace")
-            check_assisted_text(label, text)
+            unknown = set(self.assisted_variables) - ASSISTED_VARIABLES
+            if unknown:
+                raise ValueError(f"{label}: {sorted(unknown)} can't be used in assisted texts")
+            if SIGNATURE_VARIABLE not in self.assisted_variables:
+                raise ValueError(f"{label}: the owner signs every notice ({{{{firma}}}})")
+            check_phrase(label, text, set(self.assisted_variables))
         return self
 
     def body(self, tone: Tone) -> str:
@@ -228,11 +255,62 @@ class SessionMessageDef(_Strict):
         return render(self.body(tone), params or {})
 
 
+class AssistedPhrases(_Strict):
+    """Pieces that read the same in both tones."""
+
+    debt: str
+    debt_partial: str
+    account_own: str
+    account_other: str
+    savings: str
+    checking: str
+    greeting: str
+
+    @model_validator(mode="after")
+    def _variables(self) -> "AssistedPhrases":
+        debt, account = {"unidad", "monto"}, {"banco", "tipo", "numero", "titular"}
+        expected = {
+            "debt": debt,
+            "debt_partial": debt,
+            "account_own": account,
+            "account_other": account,
+            "greeting": {"nombre", "apartamento"},
+        }
+        for name in type(self).model_fields:
+            check_phrase(f"assisted.{name}", getattr(self, name), expected.get(name, set()))
+        return self
+
+
+class AssistedTone(_Strict):
+    """What the texts add after their own sentence."""
+
+    pay_one: str
+    pay_many: str
+    receipt: str
+    stop: str
+
+    @model_validator(mode="after")
+    def _variables(self) -> "AssistedTone":
+        for name in type(self).model_fields:
+            expected = {"cuenta"} if name == "pay_one" else set()
+            check_phrase(f"assisted.{name}", getattr(self, name), expected)
+        return self
+
+
+class AssistedTexts(_Strict):
+    phrases: AssistedPhrases
+    tu: AssistedTone
+    usted: AssistedTone
+
+    def for_tone(self, tone: Tone) -> AssistedTone:
+        return self.tu if tone == "tu" else self.usted
+
+
 class TemplatesFile(_Strict):
     language: str
     category: Literal["UTILITY"]
     footer: dict[Tone, str]
-    assisted_footer: dict[Tone, str]
+    assisted: AssistedTexts
     templates: dict[str, TemplateDef]
 
     @model_validator(mode="before")
@@ -252,10 +330,6 @@ class TemplatesFile(_Strict):
                 raise ValueError(f"Footer ({tone}) is longer than {TEMPLATE_FOOTER_MAX}")
             if variables_in(text):
                 raise ValueError("Footers cannot have variables")
-            assisted = self.assisted_footer.get(tone)
-            if not assisted or variables_in(assisted):
-                raise ValueError(f"Missing or invalid assisted footer for tone {tone!r}")
-            check_assisted_text(f"assisted_footer.{tone}", assisted)
         return self
 
 
@@ -309,6 +383,10 @@ class Catalog:
         except KeyError:
             raise TemplateError(f"Unknown WhatsApp template {key!r}") from None
 
+    def link_button(self, definition: TemplateDef) -> TemplateButton | None:
+        """The button to the tenant's portal, only while the portal is on."""
+        return definition.link_button if get_settings().PORTAL_ENABLED else None
+
     def footer(self, tone: Tone) -> str:
         return self._templates.footer[tone]
 
@@ -328,15 +406,36 @@ class Catalog:
             raise TemplateError(f"{key}: missing values for {sorted(missing)}")
         return render(definition.body(tone), params)
 
-    def render_assisted(self, key: str, tone: Tone, params: dict[str, str], link: str) -> str:
-        """The text the owner sends from their own WhatsApp, with the tenant's link."""
+    @property
+    def phrases(self) -> AssistedPhrases:
+        return self._templates.assisted.phrases
+
+    def render_assisted(
+        self, key: str, tone: Tone, params: dict[str, str], accounts: Sequence[str] = ()
+    ) -> str:
+        """The text the owner sends from their own WhatsApp.
+
+        ``accounts`` are already written (``channels.assisted.account_text``). Without any, the
+        sentence about where to pay is simply not there.
+        """
         definition = self.template(key)
         body = definition.assisted_body(tone)
         if body is None:
             raise TemplateError(f"{key} has no text for assisted mode")
-        text = render(body, {**params, LINK_VARIABLE: link})
+        pieces = self._templates.assisted.for_tone(tone)
+        text = render(body, params)
+        if definition.assisted_payment:
+            if len(accounts) > 1:
+                listed = "\n".join([pieces.pay_many, *(f"- {account}" for account in accounts)])
+                text += f"\n\n{listed}\n\n"
+            elif accounts:
+                account = accounts[0].removesuffix(".")  # "S.R.L." already closes the sentence
+                text += " " + render(pieces.pay_one, {"cuenta": account}) + " "
+            else:
+                text += " "
+            text += pieces.receipt
         if definition.footer:
-            text = f"{text}\n\n{self._templates.assisted_footer[tone]}"
+            text += " " + pieces.stop
         return text
 
     def export_for_meta(self, language: str | None = None) -> list[dict[str, Any]]:
@@ -369,12 +468,11 @@ class Catalog:
                 )
                 if definition.footer:
                     components.append({"type": "FOOTER", "text": self.footer(tone)})
-                if definition.buttons:
+                link = self.link_button(definition)
+                buttons = [*definition.quick_replies, *([link] if link else [])]
+                if buttons:
                     components.append(
-                        {
-                            "type": "BUTTONS",
-                            "buttons": [_button_for_meta(b) for b in definition.buttons],
-                        }
+                        {"type": "BUTTONS", "buttons": [_button_for_meta(b) for b in buttons]}
                     )
                 result.append(
                     {

@@ -55,6 +55,14 @@ class NoticeSentOut(BaseModel):
     sent_at: dt.datetime
 
 
+class WhatsAppLinkOut(BaseModel):
+    """Opens a chat with the owner. No token, balance, amount or id in it."""
+
+    url: str
+    text: str
+    qr_png: str  # data URI
+
+
 class PortalLinkOut(BaseModel):
     url: str
     qr_png: str  # data:image/png;base64,...

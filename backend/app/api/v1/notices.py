@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Response, status
 from sqlalchemy import select
 
 from app.api.deps import CurrentAuth, DbSession
@@ -10,7 +10,7 @@ from app.api.errors import COMMON_RESPONSES, ErrorResponse, conflict, not_found
 from app.core.timezone import utc_now
 from app.domain.messaging_rules import BlockReason
 from app.models import Lease, Message
-from app.models.enums import MessageChannel, MessageStatus
+from app.models.enums import ActorType, MessageChannel, MessageStatus
 from app.schemas.notices import NoticeOut, NoticeSentOut
 from app.services import messaging
 from app.services.notices import list_notices
@@ -21,9 +21,23 @@ router = APIRouter(prefix="/notices", tags=["notices"], responses=COMMON_RESPONS
 @router.get("", response_model=list[NoticeOut], operation_id="listNotices")
 def get_notices(auth: CurrentAuth, db: DbSession, response: Response) -> list[NoticeOut]:
     notices = [NoticeOut.of(view) for view in list_notices(db, auth.org_id)]
-    db.commit()  # a tenant without a link gets one here
-    response.headers["Cache-Control"] = "no-store"  # the texts carry each tenant's link
+    response.headers["Cache-Control"] = "no-store"  # the texts carry the owner's accounts
     return notices
+
+
+def _own_notice(db: DbSession, message_id: uuid.UUID, org_id: uuid.UUID) -> Message:
+    message = db.scalar(
+        select(Message)
+        .where(
+            Message.id == message_id,
+            Message.organization_id == org_id,
+            Message.channel == MessageChannel.ASSISTED,
+        )
+        .with_for_update()
+    )
+    if message is None or message.expires_at is None:
+        raise not_found()
+    return message
 
 
 @router.post(
@@ -33,17 +47,8 @@ def get_notices(auth: CurrentAuth, db: DbSession, response: Response) -> list[No
     responses={409: {"model": ErrorResponse}},
 )
 def mark_sent(message_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> NoticeSentOut:
-    message = db.scalar(
-        select(Message)
-        .where(
-            Message.id == message_id,
-            Message.organization_id == auth.org_id,
-            Message.channel == MessageChannel.ASSISTED,
-        )
-        .with_for_update()
-    )
-    if message is None or message.expires_at is None:
-        raise not_found()
+    message = _own_notice(db, message_id, auth.org_id)
+    assert message.expires_at is not None
     now = utc_now()
     if message.status == MessageStatus.SENT and message.sent_at is not None:
         return NoticeSentOut(message_id=message.id, sent_at=message.sent_at)  # a double tap
@@ -63,3 +68,26 @@ def mark_sent(message_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> Notice
     db.commit()
     assert message.sent_at is not None
     return NoticeSentOut(message_id=message.id, sent_at=message.sent_at)
+
+
+@router.post(
+    "/{message_id}/dismiss",
+    status_code=status.HTTP_204_NO_CONTENT,
+    operation_id="dismissNotice",
+    responses={409: {"model": ErrorResponse}},
+)
+def dismiss_notice(message_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> Response:
+    """ "Quitar de la lista": it was not sent, so it doesn't count for the limits."""
+    message = _own_notice(db, message_id, auth.org_id)
+    if message.status != MessageStatus.READY:
+        raise conflict("notice_not_ready", "Este aviso ya no está en la lista.")
+    messaging.cancel_notice(
+        db,
+        message,
+        db.get(Lease, message.lease_id),
+        "removed_by_owner",
+        actor=ActorType.OWNER,
+        user_id=auth.user.id,
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

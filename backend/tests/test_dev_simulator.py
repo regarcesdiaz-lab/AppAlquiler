@@ -1,6 +1,7 @@
 """The local simulator page goes through the real webhook path, and never exists in production."""
 
 import datetime as dt
+import uuid
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.channels.whatsapp.simulator import SimulatorChannel
 from app.core.config import get_settings
 from app.main import create_app
-from app.models import Message, WhatsAppInboundEvent
+from app.models import Message, User, WhatsAppInboundEvent
 from app.models.enums import MessageDirection, MessageStatus, PaymentStatus
 from tests.api_utils import make_owner, make_portfolio
 from tests.whatsapp_utils import EXE_BYTES, JPEG_BYTES
@@ -35,10 +36,22 @@ def chat(client: TestClient, viewing: bool = True) -> dict:
     return response.json()
 
 
-def test_page_is_served(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    ("automation", "title"),
+    [(False, "Panel de pruebas del dueño"), (True, "Simulador de WhatsApp")],
+)
+def test_page_is_served_with_its_name_and_two_zones(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, automation: bool, title: str
+) -> None:
+    monkeypatch.setattr(get_settings(), "AUTOMATION_ENABLED", automation)
     response = client.get("/dev/whatsapp")
     assert response.status_code == 200
-    assert "Simulador de WhatsApp" in response.text
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    assert f"<title>{title} · AlquilerApp</title>" in response.text
+    assert f"<h1>{title}</h1>" in response.text and "{{page_title}}" not in response.text
+    assert ("Simulador de WhatsApp" in response.text) is automation
+    for zone in ("Lo que hace el dueño en la app", "Lo que recibe el inquilino en su WhatsApp"):
+        assert zone in response.text
 
 
 def test_simulator_does_not_exist_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -52,13 +65,16 @@ def test_simulator_does_not_exist_in_production(monkeypatch: pytest.MonkeyPatch)
             for path in ("/dev/whatsapp", "/dev/whatsapp/api/contacts"):
                 assert client.get(path).status_code == 404
             assert client.post("/dev/whatsapp/api/messages", json={}).status_code == 404
-            # The real webhook is there (it refuses the wrong token).
+            assert client.get("/webhooks/whatsapp").status_code == 404  # off in v1
+            # Turned on, the real webhook is there (it refuses the wrong token).
+            get_settings().AUTOMATION_ENABLED = True
             assert client.get("/webhooks/whatsapp").status_code == 403
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_typing_as_the_tenant_goes_through_the_router(
     client: TestClient, db_session: Session, tenant_chat
 ) -> None:
@@ -93,6 +109,7 @@ def test_typing_as_the_tenant_goes_through_the_router(
     assert chat(client)["entries"][-1]["content"]["body"].startswith("Tu balance pendiente")
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_delivery_statuses_come_back_through_the_status_updater(
     client: TestClient, db_session: Session, tenant_chat
 ) -> None:
@@ -106,6 +123,7 @@ def test_delivery_statuses_come_back_through_the_status_updater(
     assert reply.status == MessageStatus.READ
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_repeating_the_last_message_does_not_duplicate_it(
     client: TestClient, db_session: Session, tenant_chat
 ) -> None:
@@ -120,6 +138,7 @@ def test_repeating_the_last_message_does_not_duplicate_it(
     assert len(inbound) == 1
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_uploading_a_receipt(
     client: TestClient, db_session: Session, tenant_chat, whatsapp: SimulatorChannel
 ) -> None:
@@ -137,6 +156,7 @@ def test_uploading_a_receipt(
     assert chat(client)["entries"][-1]["content"]["body"].startswith("Gracias, María.")
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_uploading_a_disguised_file(client: TestClient, db_session: Session, tenant_chat) -> None:
     media = client.post(
         f"{API}/media", files={"file": ("foto.jpg", EXE_BYTES, "image/jpeg")}
@@ -157,6 +177,7 @@ def test_uploading_a_disguised_file(client: TestClient, db_session: Session, ten
     assert chat(client)["entries"][-1]["content"]["body"].startswith("No pude abrir ese archivo.")
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_simulated_delivery_failure(client: TestClient, db_session: Session, tenant_chat) -> None:
     client.post(f"{API}/messages", json={"phone": PHONE, "type": "text", "text": "MENÚ"})
     assert client.post(f"{API}/chats/%2B18095550101/fail-last").status_code == 200
@@ -165,6 +186,7 @@ def test_simulated_delivery_failure(client: TestClient, db_session: Session, ten
     assert reply.status == MessageStatus.FAILED and reply.error.startswith("131026")
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_failing_a_reminder_already_read_gives_it_to_the_owner(
     client: TestClient, db_session: Session, tenant_chat
 ) -> None:
@@ -194,6 +216,7 @@ def test_contacts_list_tenants_owners_and_other_numbers(
 # -- assisted mode and the portal, until the app has those screens -----------------------------
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_assisted_notice_from_the_page(
     client: TestClient, db_session: Session, tenant_chat
 ) -> None:
@@ -215,8 +238,64 @@ def test_assisted_notice_from_the_page(
     assert again.status_code == 409 and "máximo de recordatorios de hoy" in again.json()["detail"]
 
 
+@pytest.mark.usefixtures("full_automation")
 def test_portal_link_from_the_page(client: TestClient, tenant_chat) -> None:
     body = client.get(f"{API}/leases/{tenant_chat.lease.id}/portal").json()
     assert body["qr_png"].startswith("data:image/png;base64,")
     token = body["url"].rsplit("/", 1)[1]
     assert client.get("/v1/portal", headers={"X-Portal-Token": token}).status_code == 200
+
+
+# -- v1: what the owner does from the page -----------------------------------------------------
+
+
+def test_what_is_off_does_not_answer(
+    client: TestClient, tenant_chat, whatsapp: SimulatorChannel
+) -> None:
+    whatsapp.record_inbound(PHONE, "wamid.OLD", {"type": "text", "text": "de antes"})
+    assert chat(client)["entries"] == []
+    assert client.get(f"{API}/features").json() == {"automation": False, "portal": False}
+    lease, org = tenant_chat.lease.id, tenant_chat.lease.organization_id
+    text = {"phone": PHONE, "type": "text", "text": "MENÚ"}
+    answers = [
+        client.post(f"{API}/messages", json=text),
+        client.post(f"{API}/media", files={"file": ("a.jpg", JPEG_BYTES, "image/jpeg")}),
+        client.post(f"{API}/chats/%2B18095550101/fail-last"),
+        client.put(f"{API}/organizations/{org}/channel", json={"channel": "automatic"}),
+        client.get(f"{API}/leases/{lease}/portal"),
+    ]
+    assert [r.status_code for r in answers] == [404] * 5
+
+
+def test_the_owner_side_of_the_page(client: TestClient, db_session: Session, tenant_chat) -> None:
+    db_session.scalar(select(User)).whatsapp_phone = "+18095550100"
+    db_session.commit()
+    (lease,) = chat(client)["leases"]
+    assert lease["status"].startswith(("Atrasado", "Pendiente"))
+    path = f"{API}/leases/{lease['lease_id']}"
+    link = client.get(f"{path}/whatsapp-link").json()
+    assert link["url"].startswith("https://wa.me/18095550100?text=")
+    assert link["qr_png"].startswith("data:image/png;base64,")
+
+    assert client.post(f"{path}/reminder").json() == {"status": "ready"}
+    (notice,) = chat(client)["leases"][0]["notices"]
+    assert notice["can_send"] and notice["whatsapp_url"].startswith("https://wa.me/18095550101?")
+
+    data = {"amount": "1000", "paid_on": lease["today"], "method": "cash"}
+    key = {"Idempotency-Key": str(uuid.uuid4())}
+    paid = client.post(f"{path}/payments", json=data, headers=key)
+    assert paid.status_code == 200 and paid.json()["status"] == "confirmed", paid.text
+    (shown, *_) = chat(client)["leases"][0]["payments"]
+    assert (shown["amount"], shown["method"], shown["voided"]) == ("1000.00", "cash", False)
+    voided = client.post(f"{API}/payments/{shown['id']}/void", json={"reason": "Prueba"})
+    assert voided.status_code == 200, voided.text
+    after = chat(client)["leases"][0]
+    assert after["payments"][0]["voided"] and after["amount_due"] == lease["amount_due"]
+
+    body = {"promised_date": lease["today"]}
+    asked = client.post(f"{path}/promises", json=body)  # past the limit: the owner decides
+    assert asked.json()["detail"]["code"] == "extension_over_limit"
+    agreed = client.post(f"{path}/promises", json={**body, "confirm": True})
+    assert agreed.status_code == 200, agreed.text
+    after = chat(client)["leases"][0]
+    assert after["status"] == "Pendiente · acordó pagar hoy" and after["notices"] == []

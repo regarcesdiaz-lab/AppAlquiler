@@ -1,7 +1,9 @@
-"""Owner actions on payments: confirm, reject, record cash. Only a user confirms (rule 3)."""
+"""The owner's actions on payments: record and void (v1); confirm and reject what the tenant
+reported (automation). Only a user confirms a payment (rule 3)."""
 
 import datetime as dt
 import uuid
+from dataclasses import dataclass, fields
 from decimal import Decimal
 
 from sqlalchemy import select, update
@@ -17,12 +19,14 @@ from app.models.enums import (
     InboxItemStatus,
     InboxItemType,
     LedgerEntryType,
+    PaymentMethod,
     PaymentSource,
     PaymentStatus,
     PromiseStatus,
 )
 from app.services import inbox, messaging
 from app.services.lease_state import load_lease_state
+from app.services.reminders import refresh_ready_reminder
 from app.services.timeline import record_event
 
 PAYMENT_PRIORITY = 2
@@ -55,19 +59,28 @@ def _resolve_payment_inbox(db: Session, payment: Payment, now: dt.datetime) -> N
     )
 
 
-def _close_kept_promise(db: Session, lease: Lease, zone: str, user_id: uuid.UUID) -> None:
-    """An active promise is kept once nothing is owed any more."""
-    promise = db.scalar(
+def _active_promise(db: Session, lease: Lease) -> PaymentPromise | None:
+    return db.scalar(
         select(PaymentPromise).where(
-            PaymentPromise.lease_id == lease.id, PaymentPromise.status == PromiseStatus.ACTIVE
+            PaymentPromise.organization_id == lease.organization_id,
+            PaymentPromise.lease_id == lease.id,
+            PaymentPromise.status == PromiseStatus.ACTIVE,
         )
     )
-    if promise is None:
+
+
+def _close_kept_promise(
+    db: Session, lease: Lease, payment: Payment, zone: str, user_id: uuid.UUID
+) -> None:
+    """The agreement is kept when a payment made by that day leaves nothing owed."""
+    promise = _active_promise(db, lease)
+    if promise is None or payment.paid_on > promise.promised_date:
         return
     state = load_lease_state(db, lease, local_today(zone), zone)
     if state.allocation.outstanding > ZERO:
         return
     promise.status = PromiseStatus.KEPT
+    promise.closed_by_payment_id = payment.id
     db.flush()
     record_event(
         db,
@@ -76,6 +89,31 @@ def _close_kept_promise(db: Session, lease: Lease, zone: str, user_id: uuid.UUID
         lease=lease,
         user_id=user_id,
         promise_id=promise.id,
+    )
+
+
+def _reopen_promise(db: Session, lease: Lease, payment: Payment, user_id: uuid.UUID) -> None:
+    """The payment that kept an agreement never happened: the agreement is open again."""
+    promise = db.scalar(
+        select(PaymentPromise).where(
+            PaymentPromise.organization_id == lease.organization_id,
+            PaymentPromise.closed_by_payment_id == payment.id,
+            PaymentPromise.status == PromiseStatus.KEPT,
+        )
+    )
+    if promise is None or _active_promise(db, lease) is not None:
+        return
+    promise.status = PromiseStatus.ACTIVE
+    promise.closed_by_payment_id = None
+    db.flush()
+    record_event(
+        db,
+        lease.organization_id,
+        "promise.reopened",
+        lease=lease,
+        user_id=user_id,
+        promise_id=promise.id,
+        promised_date=promise.promised_date,
     )
 
 
@@ -150,8 +188,8 @@ def confirm_payment(
         payment_id=payment.id,
         amount=payment.amount,
     )
-    _close_kept_promise(db, lease, org.timezone, user_id)
-    messaging.cancel_ready_reminders(db, lease, "payment_confirmed")
+    _close_kept_promise(db, lease, payment, org.timezone, user_id)
+    refresh_ready_reminder(db, lease, org, "payment_confirmed")
 
 
 def reject_payment(
@@ -173,27 +211,83 @@ def reject_payment(
     )
 
 
-def record_cash(
+class PossibleDuplicateError(Exception):
+    """There is already a payment with this amount and date: the owner decides."""
+
+    def __init__(self, payment: Payment) -> None:
+        super().__init__(str(payment.id))
+        self.payment = payment
+
+
+class IdempotencyConflictError(Exception):
+    """The same key came with other data: it is another payment, or a bug in the client."""
+
+
+@dataclass(frozen=True)
+class PaymentData:
+    amount: Decimal
+    paid_on: dt.date
+    method: PaymentMethod
+    reference: str | None = None
+    note: str | None = None
+
+    def same_as(self, payment: Payment) -> bool:
+        return all(getattr(payment, f.name) == getattr(self, f.name) for f in fields(self))
+
+
+def find_by_key(db: Session, lease: Lease, key: uuid.UUID, data: PaymentData) -> Payment | None:
+    """The payment a first tap already recorded. Call it with the lease locked."""
+    payment = db.scalar(
+        select(Payment).where(
+            Payment.organization_id == lease.organization_id, Payment.idempotency_key == key
+        )
+    )
+    if payment is not None and (payment.lease_id != lease.id or not data.same_as(payment)):
+        raise IdempotencyConflictError
+    return payment
+
+
+def record_payment(
     db: Session,
     lease: Lease,
     org: Organization,
+    data: PaymentData,
     *,
-    amount: Decimal,
-    paid_on: dt.date,
-    note: str | None,
+    key: uuid.UUID,
     user_id: uuid.UUID,
+    confirm: bool = False,
 ) -> Payment:
-    now = utc_now()
+    """ "Registrar pago": confirmed at once, because the owner is the one who says it arrived.
+
+    The caller holds the lease's lock, so two taps at the same time wait for each other.
+    """
+    if not confirm:
+        same = db.scalar(
+            select(Payment)
+            .where(
+                Payment.organization_id == org.id,
+                Payment.lease_id == lease.id,
+                Payment.amount == data.amount,
+                Payment.paid_on == data.paid_on,
+                Payment.status == PaymentStatus.CONFIRMED,
+            )
+            .limit(1)
+        )
+        if same is not None:
+            raise PossibleDuplicateError(same)
     payment = Payment(
-        organization_id=lease.organization_id,
+        organization_id=org.id,
         lease_id=lease.id,
-        amount=amount,
-        paid_on=paid_on,
-        reference=note,
+        amount=data.amount,
+        paid_on=data.paid_on,
+        method=data.method,
+        reference=data.reference,
+        note=data.note,
+        idempotency_key=key,
         status=PaymentStatus.CONFIRMED,
-        source=PaymentSource.MANUAL_CASH,
+        source=PaymentSource.OWNER_RECORDED,
         confirmed_by_user_id=user_id,
-        confirmed_at=now,
+        confirmed_at=utc_now(),
     )
     db.add(payment)
     db.flush()
@@ -201,13 +295,59 @@ def record_cash(
     record_event(
         db,
         org.id,
-        "payment.cash_recorded",
+        "payment.recorded",
         lease=lease,
         user_id=user_id,
         payment_id=payment.id,
-        amount=amount,
-        paid_on=paid_on,
+        amount=data.amount,
+        paid_on=data.paid_on,
+        method=data.method.value,
+        reference=data.reference,
+        note=data.note,
     )
-    _close_kept_promise(db, lease, org.timezone, user_id)
-    messaging.cancel_ready_reminders(db, lease, "payment_recorded")
+    _close_kept_promise(db, lease, payment, org.timezone, user_id)
+    refresh_ready_reminder(db, lease, org, "payment_recorded")
     return payment
+
+
+def void_payment(
+    db: Session, payment: Payment, lease: Lease, org: Organization, reason: str, user_id: uuid.UUID
+) -> None:
+    """ "Anular pago": a contrary movement with its reason. Nothing is deleted (rule 5)."""
+    entry = db.scalar(
+        select(LedgerEntry).where(
+            LedgerEntry.organization_id == org.id,
+            LedgerEntry.payment_id == payment.id,
+            LedgerEntry.type == LedgerEntryType.PAYMENT,
+        )
+    )
+    assert entry is not None  # every confirmed payment has its credit
+    payment.status = PaymentStatus.VOIDED
+    payment.voided_at = utc_now()
+    payment.voided_by_user_id = user_id
+    payment.void_reason = reason
+    db.add(
+        LedgerEntry(
+            organization_id=org.id,
+            lease_id=lease.id,
+            payment_id=payment.id,
+            type=LedgerEntryType.ADJUSTMENT,
+            amount=-entry.amount,
+            period=entry.period,
+            reference=f"Anulación del pago {entry.period}",
+        )
+    )
+    db.flush()
+    record_event(
+        db,
+        org.id,
+        "payment.voided",
+        lease=lease,
+        user_id=user_id,
+        payment_id=payment.id,
+        amount=payment.amount,
+        paid_on=payment.paid_on,
+        reason=reason,
+    )
+    _reopen_promise(db, lease, payment, user_id)
+    refresh_ready_reminder(db, lease, org, "payment_voided")

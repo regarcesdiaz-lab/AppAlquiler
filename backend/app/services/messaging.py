@@ -13,12 +13,16 @@ WhatsApp. The rules are the same for both and run first. A message the central n
 deliver becomes a ready notice by itself, after checking the rules again. Answers to the tenant
 never go assisted: they leave by the door the tenant used.
 
-The tenant's portal link is a key, so stored messages only carry a placeholder; it is filled in
-when the text is handed to the channel or shown to the owner.
+Assisted notices are written when they are shown: what they say about the lease is stored, but the
+owner's name and the accounts are read again each time, so they never offer a deleted account.
+
+The tenant's portal link (automatic channel only) is a key, so stored messages only carry a
+placeholder; it is filled in when the text is handed to the channel.
 """
 
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -26,6 +30,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.channels.assisted import account_text, signature
 from app.channels.whatsapp import get_whatsapp_channel
 from app.channels.whatsapp.base import (
     Button,
@@ -64,6 +69,7 @@ from app.domain.messaging_rules import (
 from app.jobs.runner import job, schedule
 from app.models import (
     AssistantProfile,
+    BankAccount,
     Building,
     ConsentRecord,
     InboxItem,
@@ -78,6 +84,7 @@ from app.models import (
     WhatsAppConversation,
 )
 from app.models.enums import (
+    AccountType,
     ActorType,
     ContactType,
     InboxItemStatus,
@@ -89,6 +96,7 @@ from app.models.enums import (
     NoticeChannel,
     PaymentStatus,
     PromiseStatus,
+    UserRole,
 )
 from app.services import inbox, portal, receipt_review
 from app.services.lease_state import RuleSource, contact_rules
@@ -101,14 +109,12 @@ EARLY_TOLERANCE = dt.timedelta(minutes=1)
 PAYLOAD_PREFIX = "v1"
 APARTMENT_PREFIXES = ("apto", "apt", "apartamento", "casa", "local", "estudio", "ph")
 DEFAULT_ASSISTANT_NAME = "Asistente"
-# What the owner and the timeline read where the tenant reads their link.
-LINK_IN_HISTORY = "(su enlace personal)"
 # Reminders are only good for the day; a welcome or a receipt can wait for the owner a while.
 NOTICE_LIFE = dt.timedelta(days=7)
 NOTICE_PRIORITY = 2
 NOTICE_NAMES = {
     MessageKind.COLLECTION_REMINDER: "un recordatorio de pago",
-    MessageKind.WELCOME: "la bienvenida con su enlace",
+    MessageKind.WELCOME: "la bienvenida",
     MessageKind.RECEIPT: "el recibo de su pago",
 }
 NO_NEXT_TIME = frozenset(
@@ -149,6 +155,7 @@ class Recipient:
     tenant: Tenant | None = None
     user: User | None = None
     assistant_name: str = DEFAULT_ASSISTANT_NAME
+    owner_name: str = ""  # who signs the assisted notices
 
     @property
     def full_name(self) -> str:
@@ -168,10 +175,13 @@ def first_name(full_name: str) -> str:
     return parts[0] if parts else full_name
 
 
-def apartment_label(unit: Unit, building: Building | None) -> str:
+def unit_label(unit: Unit) -> str:
     code = unit.code.strip()
-    label = code if code.lower().startswith(APARTMENT_PREFIXES) else f"Apto {code}"
-    return f"{label}, {building.name}" if building else label
+    return code if code.lower().startswith(APARTMENT_PREFIXES) else f"Apto {code}"
+
+
+def apartment_label(unit: Unit, building: Building | None) -> str:
+    return f"{unit_label(unit)}, {building.name}" if building else unit_label(unit)
 
 
 def button_payload(action: str, lease_id: uuid.UUID | str | None) -> str:
@@ -188,6 +198,16 @@ def parse_payload(payload: str | None) -> tuple[str, str] | None:
     return parts[1], parts[2]
 
 
+def owner_user(db: Session, org_id: uuid.UUID) -> User | None:
+    """The owner the tenants deal with (one per organization in v1)."""
+    return db.scalar(
+        select(User)
+        .where(User.organization_id == org_id, User.role == UserRole.OWNER)
+        .order_by(User.created_at, User.id)
+        .limit(1)
+    )
+
+
 def recipient_for_lease(db: Session, lease: Lease) -> Recipient:
     org = db.get(Organization, lease.organization_id)
     tenant = db.get(Tenant, lease.tenant_id)
@@ -195,6 +215,7 @@ def recipient_for_lease(db: Session, lease: Lease) -> Recipient:
     assistant = db.scalar(
         select(AssistantProfile).where(AssistantProfile.organization_id == org.id)
     )
+    owner = owner_user(db, org.id)
     return Recipient(
         org=org,
         phone=tenant.phone,
@@ -205,6 +226,7 @@ def recipient_for_lease(db: Session, lease: Lease) -> Recipient:
         lease=lease,
         tenant=tenant,
         assistant_name=assistant.display_name if assistant else DEFAULT_ASSISTANT_NAME,
+        owner_name=owner.full_name if owner else org.name,
     )
 
 
@@ -223,7 +245,7 @@ def recipient_for_owner(db: Session, user: User) -> Recipient:
 
 
 def lease_params(db: Session, to: Recipient) -> dict[str, str]:
-    """Variables every tenant template shares: name, assistant, owner and apartment."""
+    """Variables the tenant templates share: name, assistant, owner and apartment."""
     assert to.lease is not None
     unit = db.get(Unit, to.lease.unit_id)
     assert unit is not None
@@ -232,6 +254,7 @@ def lease_params(db: Session, to: Recipient) -> dict[str, str]:
         "nombre": to.first_name,
         "asistente": to.assistant_name,
         "propietario": to.org.name,
+        "unidad": unit_label(unit),
         "apartamento": apartment_label(unit, building),
     }
 
@@ -251,6 +274,15 @@ def window_open(db: Session, phone: str, now: dt.datetime) -> bool:
         select(WhatsAppConversation.last_inbound_at).where(WhatsAppConversation.phone == phone)
     )
     return last is not None and last > now - SESSION_WINDOW
+
+
+def _has_reported_payment(db: Session, lease: Lease) -> bool:
+    stmt = select(Payment.id).where(
+        Payment.organization_id == lease.organization_id,
+        Payment.lease_id == lease.id,
+        Payment.status == PaymentStatus.REPORTED,
+    )
+    return db.scalar(stmt.limit(1)) is not None
 
 
 def _decision(
@@ -289,19 +321,9 @@ def _decision(
                     PaymentPromise.status == PromiseStatus.ACTIVE,
                 )
             )
-            pending_payment = (
-                db.scalar(
-                    select(Payment.id)
-                    .where(
-                        Payment.organization_id == to.org.id,
-                        Payment.lease_id == to.lease.id,
-                        Payment.status == PaymentStatus.REPORTED,
-                    )
-                    .limit(1)
-                )
-                is not None
-            )
-            receipt_waits = receipt_review.holds_reminders(db, to.lease, to.org.timezone, now)
+            if get_settings().AUTOMATION_ENABLED:
+                pending_payment = _has_reported_payment(db, to.lease)
+                receipt_waits = receipt_review.holds_reminders(db, to.lease, to.org.timezone, now)
     elif kind in BUSINESS_INITIATED:
         raise ValueError(f"{kind} messages need a lease")
     return validate_send(
@@ -339,7 +361,7 @@ def template_content(
     buttons = tuple(
         Button(button_payload(b.action or "", lease_id), b.text) for b in definition.quick_replies
     )
-    link = definition.link_button
+    link = cat.link_button(definition)
     template = TemplateSend(
         name=definition.meta_name(to.tone),
         language=cat.language,
@@ -358,6 +380,16 @@ def template_content(
     else:
         session = TextSend(body=f"{body}\n\n{footer}" if footer else body)
     return template, session
+
+
+def _template_payload(key: str, content: TemplateSend, params: dict[str, str]) -> dict[str, Any]:
+    names = catalog().template(key).assisted_variables
+    return {
+        "template_key": key,
+        "template": content_to_json(content),
+        # What the assisted text says about the lease; the owner's data is read when it is shown.
+        "assisted": {name: params[name] for name in names if name in params},
+    }
 
 
 def _event_payload(message: Message) -> dict[str, Any]:
@@ -382,9 +414,11 @@ def send(
     actor: ActorType = ActorType.AGENT,
     user_id: uuid.UUID | None = None,
     wait_for_window: bool = True,
+    details: dict[str, str] | None = None,
 ) -> Message:
     """Validate one message and queue it, or leave it ready for the owner in assisted mode.
 
+    ``details`` are kept with the message (e.g. which due date a reminder was about).
     Raises SendBlockedError when the rules say no.
     """
     if template is None and session is None:
@@ -421,11 +455,11 @@ def send(
             return ready  # already waiting for the owner: one notice, not two
         cancel_notice(db, ready, to.lease, "replaced")
 
-    payload: dict[str, Any] = {"text_key": text_key}
+    payload: dict[str, Any] = {"text_key": text_key, **(details or {})}
     body = ""
     if template is not None:
         template_send, derived_session = template_content(to, template, params or {})
-        payload |= {"template_key": template, "template": content_to_json(template_send)}
+        payload |= _template_payload(template, template_send, params or {})
         session = session or derived_session
         body = template_send.preview
     if session is not None:
@@ -470,7 +504,7 @@ def send(
 
 
 def send_welcome(db: Session, lease: Lease, user_id: uuid.UUID | None = None) -> Message | None:
-    """Welcome from the owner's assistant when a lease is created with consent.
+    """Welcome when a lease is created with consent.
 
     Outside the contact window it is scheduled for the next valid moment. Never raises: a
     blocked welcome (e.g. no consent) must not undo the lease.
@@ -521,17 +555,34 @@ def _ready_notice(db: Session, lease: Lease, kind: MessageKind, now: dt.datetime
     )
 
 
-def _assisted_text(message: Message, to: Recipient, link: str) -> str:
-    payload = message.payload
-    return catalog().render_assisted(
-        payload["template_key"], to.tone, payload["template"]["params"], link
-    )
+def active_accounts(db: Session, org_id: uuid.UUID) -> Sequence[BankAccount]:
+    return db.scalars(
+        select(BankAccount)
+        .where(BankAccount.organization_id == org_id, BankAccount.is_active)
+        .order_by(BankAccount.created_at, BankAccount.id)
+    ).all()
 
 
 def assisted_text(db: Session, message: Message, to: Recipient) -> str:
-    """The text to send, with the tenant's working link. Never stored or logged."""
-    assert to.lease is not None
-    return _assisted_text(message, to, portal.url_for(portal.ensure_link(db, to.lease)))
+    """The text to send, with the owner's name and accounts as they are now."""
+    payload = message.payload
+    params = {
+        # A notice queued before the assisted texts had their own variables.
+        **payload["template"]["params"],
+        **payload.get("assisted", {}),
+        "firma": signature(to.owner_name, to.org.name),
+    }
+    accounts = [
+        account_text(
+            account.bank_name,
+            savings=account.account_type == AccountType.SAVINGS,
+            number=account.account_number,
+            holder=account.holder_name,
+            owner_name=to.owner_name,
+        )
+        for account in active_accounts(db, to.org.id)
+    ]
+    return catalog().render_assisted(payload["template_key"], to.tone, params, accounts)
 
 
 def _with_link(db: Session, to: Recipient, content: OutboundContent) -> OutboundContent:
@@ -573,11 +624,12 @@ def _make_ready(
 ) -> None:
     """The rules said yes: leave the notice in the owner's list ("Avisos de hoy")."""
     assert to.lease is not None and message.kind is not None
+    body = assisted_text(db, message, to)  # it reads the database: before touching the message
     message.channel = MessageChannel.ASSISTED
     message.status = MessageStatus.READY
     message.content_type = MessageContentType.TEXT
     message.template = None
-    message.body = _assisted_text(message, to, LINK_IN_HISTORY)
+    message.body = body
     message.scheduled_for = None
     message.expires_at = notice_expiry(message.kind, now, to.zone)
     message.status_updated_at = now
@@ -707,6 +759,33 @@ def cancel_notice(
     )
 
 
+def rewrite_notice(
+    db: Session, message: Message, to: Recipient, template: str, params: dict[str, str], reason: str
+) -> None:
+    """The debt changed before the owner sent it: the same notice, with today's numbers."""
+    content, session = template_content(to, template, params)
+    before = message.payload
+    payload = {**before, **_template_payload(template, content, params)}
+    if payload["assisted"] == before.get("assisted") and before.get("template_key") == template:
+        return
+    message.payload = {**payload, "session": content_to_json(session)}
+    message.body = assisted_text(db, message, to)
+    db.flush()
+    record_event(
+        db,
+        to.org.id,
+        "notice.updated",
+        lease=to.lease,
+        actor=ActorType.SYSTEM,
+        reason=reason,
+        **_event_payload(message),
+    )
+
+
+def ready_reminders(db: Session, lease: Lease) -> list[Message]:
+    return [m for m in _ready_of(db, lease) if m.kind == MessageKind.COLLECTION_REMINDER]
+
+
 def _ready_of(db: Session, lease: Lease) -> list[Message]:
     return list(
         db.scalars(
@@ -720,8 +799,8 @@ def _ready_of(db: Session, lease: Lease) -> list[Message]:
 
 
 def cancel_ready_reminders(db: Session, lease: Lease, reason: str) -> int:
-    """The tenant paid, or says so: a reminder nobody sent yet is out of date."""
-    notices = [m for m in _ready_of(db, lease) if m.kind == MessageKind.COLLECTION_REMINDER]
+    """A reminder nobody sent yet is out of date: the tenant paid, or agreed a date."""
+    notices = ready_reminders(db, lease)
     for message in notices:
         cancel_notice(db, message, lease, reason)
     return len(notices)
@@ -753,6 +832,7 @@ def expire_notice(db: Session, message_id: str) -> None:
 def mark_notice_sent(db: Session, message: Message, to: Recipient, user_id: uuid.UUID) -> None:
     """The owner says they sent it: only they can know."""
     now = utc_now()
+    message.body = assisted_text(db, message, to)  # what the owner had on the screen
     message.status = MessageStatus.SENT
     message.sent_at = now
     message.contact_phone = to.phone

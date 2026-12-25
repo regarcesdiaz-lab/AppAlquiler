@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import CurrentAuth, DbSession, require_recent_auth
+from app.api.deps import CurrentAuth, DbSession, is_first_run, require_recent_auth
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict, not_found
 from app.api.v1.presenters import organization_out, user_out
 from app.core.security import hash_password, password_problem, sha256_hex
@@ -50,10 +50,16 @@ def get_me(auth: CurrentAuth) -> UserOut:
     "/me",
     response_model=UserOut,
     operation_id="updateMe",
-    responses={409: {"model": ErrorResponse}},
+    responses={403: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
 def update_me(data: MeUpdate, auth: CurrentAuth, db: DbSession) -> UserOut:
     user = auth.user
+    new_phone = "whatsapp_phone" in data.model_fields_set and (
+        data.whatsapp_phone != user.whatsapp_phone
+    )
+    # The tenants write to this number unless the organization has its own.
+    if new_phone and (user.whatsapp_phone is not None or not is_first_run(db, auth.org_id)):
+        require_recent_auth(auth, data.current_password)
     if data.full_name is not None:
         user.full_name = data.full_name
     if "whatsapp_phone" in data.model_fields_set:
@@ -208,7 +214,7 @@ def get_onboarding(auth: CurrentAuth, db: DbSession) -> OnboardingOut:
         OnboardingStep(key="organization", title="Tu organización", done=True),
         OnboardingStep(
             key="assistant",
-            title="Nombre y tono del asistente",
+            title="Tono de los mensajes",
             done=exists(
                 select(AssistantProfile.id).where(AssistantProfile.organization_id == org_id)
             ),

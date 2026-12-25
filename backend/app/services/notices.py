@@ -3,11 +3,12 @@
 import datetime as dt
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import ColumnElement
 
 from app.channels.assisted import wa_me_url
+from app.core.config import get_settings
 from app.core.timezone import utc_now
 from app.domain.formatting import format_long_date, format_time
 from app.domain.messaging_rules import BlockReason
@@ -42,8 +43,14 @@ def _is_waiting(now: dt.datetime) -> ColumnElement[bool]:
 
 
 def visible_items(now: dt.datetime) -> ColumnElement[bool]:
-    """For queries on InboxItem joined to its Message: hides notices that already expired."""
-    return or_(InboxItem.type != InboxItemType.NOTICE_READY, _is_waiting(now))
+    """For queries on InboxItem joined to its Message: hides notices that already expired.
+
+    Without the automation only notices are left: the other types come from inbound messages, and
+    nobody could close an old one."""
+    waiting_notice = and_(InboxItem.type == InboxItemType.NOTICE_READY, _is_waiting(now))
+    if not get_settings().AUTOMATION_ENABLED:
+        return waiting_notice
+    return or_(InboxItem.type != InboxItemType.NOTICE_READY, waiting_notice)
 
 
 def _waiting(now: dt.datetime, org_id: object):
@@ -63,11 +70,6 @@ def _waiting(now: dt.datetime, org_id: object):
             _is_waiting(now),
         )
     )
-
-
-def count_notices(db: Session, org_id: object) -> int:
-    stmt = _waiting(utc_now(), org_id).with_only_columns(func.count())
-    return db.scalar(stmt) or 0
 
 
 def _warning(db: Session, to: Recipient, message: Message, now: dt.datetime) -> str | None:

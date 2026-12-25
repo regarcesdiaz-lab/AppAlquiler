@@ -71,7 +71,8 @@ docker compose exec api alembic upgrade head                           # aplicar
 docker compose exec api alembic revision --autogenerate -m "mensaje"   # crear una nueva
 docker compose exec api alembic downgrade -1                           # deshacer la última
 
-# Datos demo (1 organización, 2 edificios, 7 apartamentos, 6 inquilinos en estados variados)
+# Datos demo (1 organización, 2 edificios, 7 apartamentos, 6 inquilinos: al día, pago parcial,
+# fecha acordada para hoy, contrato por terminar y atrasado; un pago anulado y archivos reales)
 # Entrar con carmen.demo@example.com / demo-alquiler-2026 (solo desarrollo)
 docker compose exec api python -m scripts.seed_demo           # crearlos
 docker compose exec api python -m scripts.seed_demo --reset   # borrarlos y volver a crearlos
@@ -98,67 +99,87 @@ Documentación interactiva en <http://localhost:8000/docs> (desactivada con `APP
 
 - Contraseñas con Argon2id. Enlace mágico por correo (15 min, un solo uso). Límites de intentos en Redis (`429` con `Retry-After`).
 - En desarrollo el correo sale en el log de la API (`docker compose logs -f api`): ahí aparece el enlace mágico. WhatsApp usa el simulador (ver abajo).
-- CORS permite el origen del panel (`CORS_ORIGINS`, por defecto `http://localhost:8081`) y el del portal del inquilino (`PORTAL_URL`). La sesión por cookie del dueño solo se acepta desde el panel, también para leer.
+- CORS permite el origen del panel (`CORS_ORIGINS`, por defecto `http://localhost:8081`) y, si está encendido, el del portal del inquilino (`PORTAL_URL`). La sesión por cookie del dueño solo se acepta desde el panel, también para leer.
 - Variables nuevas en `backend/.env.example`: `SECRET_KEY` (obligatoria en producción, 32+ caracteres), `PANEL_URL`, duración de tokens y sesiones, `COOKIE_SECURE`.
 - Todo recurso de otra organización responde 404. `tests/test_isolation_api.py` recorre todas las rutas `/v1` y falla si una ruta nueva no está en la matriz.
 
-### WhatsApp: simulador y webhook
+### WhatsApp del dueño, pagos y estados (v1)
 
-**Simulador** (solo desarrollo): <http://localhost:8000/dev/whatsapp>. Con los datos demo cargados, elige un número de la izquierda (inquilinos y propietaria) o escribe otro para probar un número desconocido. Puedes escribir, usar MENÚ / BAJA / ALTA, tocar botones y filas de lista, adjuntar un comprobante (foto o PDF) y mandar una nota de voz.
+El inquilino habla con el dueño por el **WhatsApp del dueño**. La app prepara el aviso; el dueño lo envía con un toque. No sale ningún mensaje de la plataforma.
+
+- **Teléfono de contacto**: `GET` y `PUT /v1/settings/contact`. Si no se pone uno, se usa el WhatsApp del dueño.
+- **Enlace y QR de cada inquilino**: `GET /v1/leases/{id}/whatsapp-link`. Abren un chat con el dueño y un saludo escrito ("Hola, soy María, de…"). No llevan montos ni ids.
+- **Avisos**: `POST /v1/leases/{id}/reminders` prepara uno; los listos están en `GET /v1/notices`. `…/sent` confirma que el dueño lo envió y `…/dismiss` lo quita de la lista. Los recordatorios vencen a medianoche; la bienvenida y los recibos esperan 7 días.
+- **El texto siempre coincide con el estado que ve el dueño**: dentro de los días de gracia sale el suave; el firme, solo cuando la gracia terminó.
+- **Registrar pago**: `POST /v1/leases/{id}/payments`, con la cabecera `Idempotency-Key` (un UUID por formulario, el mismo si se reintenta). Un pago igual el mismo día responde 409 `possible_duplicate`; se continúa con `confirm: true`.
+- **Anular pago**: `POST /v1/payments/{id}/void`, con motivo. El pago queda visible como anulado.
+- **Fecha acordada**: `POST /v1/leases/{id}/promises`. Si pasa del máximo de prórroga responde 409 `extension_over_limit`; se continúa con `confirm: true`.
+- **Fotos y documentos**: `POST` y `GET /v1/leases/{id}/attachments`. Nunca crean un pago ni cambian el balance.
+- **Dejar de recibir avisos y volver**: `POST /v1/leases/{id}/opt-out` y `…/opt-in`.
+- **Estados**: Atrasado, Pendiente, Al día y Vacío, con su detalle. Los traduce una sola función, `app/domain/visible_status.py`.
+- **Inicio**: `GET /v1/home` devuelve `today` con los avisos por enviar, las fechas acordadas de hoy, los contratos que terminan en 30 días o menos y los atrasos largos.
+- **Datos que van en los avisos**: crear, cambiar o borrar una cuenta bancaria y cambiar el teléfono piden la contraseña (`current_password`) o haber entrado en los últimos 15 minutos. En el primer ingreso no se pide.
+
+**Panel de pruebas del dueño** (solo desarrollo): <http://localhost:8000/dev/whatsapp>. Hace de pantalla del dueño hasta que la app la tenga (fase 10). Arriba está lo que hace el dueño en la app; abajo, el aviso listo como lo recibe el inquilino en su WhatsApp. Con `AUTOMATION_ENABLED=true` se llama "Simulador de WhatsApp". No tiene autenticación: solo existe con `APP_ENV` distinto de `production` y `MESSAGING_MODE=simulator`.
+
+**Probarlo** con los datos demo:
+
+1. Elige a Pedro Almonte y toca "Recordar ahora". Arriba aparece el aviso con su enlace `wa.me`; abajo, su texto como lo recibe Pedro. Solo funciona de lunes a sábado de 8:00 a 19:00 y nunca en feriados.
+2. Toca "WhatsApp y QR": es el chat del inquilino con Carmen.
+3. En "Registrar pago y fecha acordada", registra una parte. El monto del aviso se actualiza solo.
+4. Anula ese pago con un motivo. El balance vuelve a ser el de antes.
+5. Acuerda una fecha. Pedro pasa a "Pendiente · acordó pagar…" y el aviso listo se cancela.
+
+**Textos**: están en `backend/app/channels/whatsapp/whatsapp_templates.toml`, en tú y usted. Los que envía el dueño son `tu_asistido` y `usted_asistido`. Se validan al cargar: no pueden mencionar el portal, el asistente, ni pedir MENÚ, BAJA o ALTA.
+
+Los archivos se guardan en `backend/storage/` (ignorado por git), bajo `org/<organización>/`.
+
+### Lo que está apagado en v1 y cómo reactivarlo
+
+El código y sus tests se conservan. Los tests corren con las variables en `true`.
+
+| Qué | Variable (por defecto) | Apagado |
+|---|---|---|
+| Portal del inquilino: su página, `/v1/portal*` y las rutas `portal-link` | `PORTAL_ENABLED=false` | 404. No se crean enlaces |
+| Número central de WhatsApp (Meta) y su webhook, asistente del inquilino, canal automático, comprobantes por revisar, confirmar o rechazar pagos, y resolver pendientes | `AUTOMATION_ENABLED=false` | 404. Todo aviso es asistido y "Automático" no se puede elegir |
+
+Para encenderlo, pon la variable en `true` en `backend/.env` y corre `docker compose up -d --force-recreate api worker`. Las dos son independientes: con el portal apagado, los mensajes automáticos salen sin su enlace.
+
+Antes de reactivar cualquiera de las dos en producción:
+
+- Sus rutas no están en el cliente de la app (`include_in_schema=False`), salvo las del portal. Hay que volver a incluirlas y correr `gen-api.ps1`.
+- Los avisos asistidos ya no llevan el enlace del portal, aunque esté encendido.
+- Inicio ya no trae la lista de pendientes que nacen de mensajes. Solo se ven en la ficha (`pending_action`).
+
+#### Número central y asistente (`AUTOMATION_ENABLED=true`)
+
+En el simulador aparece el cuadro para escribir como el inquilino o el dueño: MENÚ / BAJA / ALTA, botones, listas, comprobantes y notas de voz.
 
 - Lo que escribes se convierte en un webhook con el formato exacto de Meta y pasa por el mismo camino que el real: parser → cola RQ → idempotencia → enrutador. Necesita el `worker` levantado; la respuesta tarda unos segundos.
 - Los estados vuelven por el mismo actualizador: "Entregado" al refrescar, "Leído" con el chat abierto. "Simular fallo de entrega" marca el último como fallido; "Repetir último mensaje" reenvía el mismo id para ver que no se procesa dos veces.
-- Arriba se ve si la ventana de 24 h está abierta (mensajes de sesión) o cerrada (solo plantillas), el consentimiento de cada contrato y los mensajes programados (bienvenidas fuera de horario).
-- No tiene autenticación: solo existe con `APP_ENV` distinto de `production` y `MESSAGING_MODE=simulator`.
+- **Webhook real**: `GET /webhooks/whatsapp` verifica la suscripción con `WHATSAPP_VERIFY_TOKEN`; `POST` exige la firma `X-Hub-Signature-256` con `WHATSAPP_APP_SECRET`. `MESSAGING_MODE=live` solo se acepta con `APP_ENV=production` y las cuatro variables de WhatsApp.
+- En modo automático, si WhatsApp falla, el mismo aviso pasa a la lista del dueño. En producción con `MESSAGING_MODE=simulator` **todo** aviso sale asistido.
+- Un comprobante sin revisar frena los recordatorios 3 días hábiles como máximo.
 
-**Webhook real** (Meta): `GET /webhooks/whatsapp` verifica la suscripción con `WHATSAPP_VERIFY_TOKEN`; `POST /webhooks/whatsapp` exige la firma `X-Hub-Signature-256` con `WHATSAPP_APP_SECRET`. `MESSAGING_MODE=live` solo se acepta con `APP_ENV=production` y las cuatro variables de WhatsApp.
-
-**Textos**: las plantillas (para aprobación de Meta) están en `backend/app/channels/whatsapp/whatsapp_templates.toml` y los mensajes de sesión en `whatsapp_messages.toml`, en tú y usted. Se validan al cargar (límites y reglas de Meta). Para exportarlas en el formato de Meta:
+Plantillas en el formato de Meta, y uso mensual por organización:
 
 ```powershell
 docker compose exec api python -m scripts.export_whatsapp_templates > plantillas.json
-```
-
-**Uso mensual** (para definir los planes): salientes por organización, mes y tipo (plantilla o sesión):
-
-```powershell
 docker compose exec api python -m scripts.messaging_usage --month 2026-11
 ```
 
-Los comprobantes recibidos se guardan en `backend/storage/` (ignorado por git), bajo `org/<organización>/`.
+#### Portal del inquilino (`PORTAL_ENABLED=true`)
 
-### Portal del inquilino y modo asistido
+Una página por contrato, sin instalación ni contraseña, en `<PORTAL_URL>/i/<token>`. La pantalla vive en `mobile/src/portal/` (solo web) y su API es `/v1/portal`, con el token en el header `X-Portal-Token`. Cada acción llama al mismo servicio que usa WhatsApp (`app/services/tenant_actions.py`).
 
-Dos puertas para no depender solo del número central de WhatsApp.
+- Deja de abrir al terminar el contrato, al cambiar el teléfono del inquilino o al crear otro enlace. En todos los casos la respuesta es la misma: 404.
 
-**Portal del inquilino**: una página por contrato, sin instalación ni contraseña, en `<PORTAL_URL>/i/<token>`. Muestra el balance, los datos para pagar y los pagos confirmados. Desde ahí el inquilino sube comprobantes, propone otra fecha, escribe al propietario y deja de recibir avisos. Cada acción llama al mismo servicio que usa WhatsApp (`app/services/tenant_actions.py`).
+> **Cuidado con `PORTAL_LINK_KEY`.** Los enlaces no se guardan: se derivan con esta clave. **Si la cambias o la pierdes, todos los enlaces ya enviados dejan de funcionar al instante.** Guárdala junto a la copia de seguridad de la base y no la rotes salvo que se haya filtrado.
 
-- La pantalla vive en `mobile/src/portal/` (solo web). Su API es `/v1/portal`, con el token en el header `X-Portal-Token`; ninguna de sus rutas acepta un id.
-- El enlace llega en la bienvenida y en cada aviso asistido. El dueño también lo obtiene con su QR en `GET /v1/leases/{id}/portal-link`, lo cambia (`…/regenerate`) o lo desactiva (`…/revoke`). Tras desactivarlo, el próximo aviso o QR crea uno nuevo.
-- Deja de abrir al terminar el contrato, al cambiar el teléfono del inquilino o al crear otro. En todos los casos la respuesta es la misma: 404.
-
-> **Cuidado con `PORTAL_LINK_KEY`.** Los enlaces no se guardan: se derivan con esta clave. **Si la cambias o la pierdes, todos los enlaces ya enviados dejan de funcionar al instante** y habrá que mandarlos de nuevo. Guárdala junto a la copia de seguridad de la base y no la rotes salvo que se haya filtrado.
-
-| Variable | Para qué | Producción |
+| Variable | Para qué | Producción, con el portal encendido |
 |---|---|---|
 | `PORTAL_URL` | Dirección base del portal | Subdominio propio (`https://mi.<dominio>`), distinto del panel |
 | `PORTAL_LINK_KEY` | Deriva los enlaces | Obligatoria, 32+ caracteres, distinta de `SECRET_KEY` |
-
-**Modo asistido**: la plataforma prepara el aviso y el dueño lo envía desde su propio WhatsApp con un enlace `wa.me`. Es el modo inicial de toda organización nueva (`PUT /v1/settings/notices` lo cambia).
-
-- Pasa por las mismas reglas que el automático. Los avisos listos están en `GET /v1/notices`; el dueño confirma con `POST /v1/notices/{id}/sent`.
-- Los recordatorios vencen a medianoche y no se acumulan. La bienvenida y los recibos esperan 7 días.
-- En modo automático, si WhatsApp falla, el mismo aviso pasa a la lista del dueño.
-- En producción con `MESSAGING_MODE=simulator` (el piloto antes de la aprobación de Meta) **todo** aviso sale asistido.
-- Un comprobante sin revisar frena los recordatorios 3 días hábiles como máximo. Después se reanudan y el pendiente sube como urgente.
-
-**Probarlo** con los datos demo, el backend y `npm run web` levantados:
-
-1. Abre <http://localhost:8000/dev/whatsapp> y elige a un inquilino que deba (Pedro Almonte).
-2. Elige "Avisos: asistido" y toca "Recordar ahora". Aparece el aviso con su texto y su enlace `wa.me`.
-3. Toca "Portal y QR", abre su portal y sube una foto. El recordatorio se cancela y el dueño recibe el pendiente.
-
-Las pantallas del dueño están dibujadas en [docs/mockups/fase-4b.md](docs/mockups/fase-4b.md).
 
 ### Dependencias de Python
 
@@ -267,28 +288,31 @@ Remove-Item "$env:TEMP\uupm" -Recurse -Force
 
 ## Pendientes por fase
 
-- **Fase de la app**: el formulario del contrato pregunta "¿El contrato pacta mora?" (`late_fee_agreed`, la API no le pone valor por defecto), pide marcar el consentimiento y muestra las advertencias (`warnings`) que devuelve la API: depósito sobre 2 meses (Ley 85-25) y teléfono `+1` fuera de 809/829/849. Ninguna bloquea. La interfaz muestra `overdue` con `in_grace=true` como "Atrasado · en gracia".
+- **Fase de la app**: el formulario del contrato pregunta "¿El contrato pacta mora?" (`late_fee_agreed`, la API no le pone valor por defecto), pide marcar el consentimiento y muestra las advertencias (`warnings`) que devuelve la API: depósito sobre 2 meses (Ley 85-25) y teléfono `+1` fuera de 809/829/849. Ninguna bloquea. El estado y su detalle vienen listos de la API (`status.label` y `status.detail`).
 - **Fase de la app**: antes de eliminar la cuenta, ofrecer descargar el Excel de pagos (`GET /v1/payments/export.xlsx`).
 - **Fase de la app**: guardar los tokens en `expo-secure-store` y hacer **un solo** refresh a la vez (dos refresh en paralelo con el mismo token se toman como robo y cierran la sesión). En web, guardar el token CSRF solo en memoria.
 - **Fase de la app**: configurar universal links (iOS) y app links (Android) para `PANEL_URL/auth/magic`, así el enlace mágico abre la app instalada.
-- **Fase de la app (modo asistido y portal)**: construir las pantallas de [docs/mockups/fase-4b.md](docs/mockups/fase-4b.md): Avisos de hoy, "Recordar ahora" asistido, enlace y QR, Subir comprobante, "No quiere recibir avisos" y el ajuste de avisos. La API ya está.
-- **Fase de la app (ver comprobantes)**: falta una ruta para que el dueño **abra el archivo** de un comprobante (`messages.media_key` y `payments.file_key`). Sin ella, "Revísalo en su ficha" no se puede cumplir desde la app. Necesaria antes del piloto.
-- **Dominio definitivo (bloquea el envío de plantillas a Meta)**: la dirección del portal queda fija dentro del botón "Ver mi cuenta" de `bienvenida`. No enviar las plantillas a aprobación hasta tener el dominio y poner `PORTAL_URL`; cambiarlo después obliga a aprobarla otra vez. Exportarlas con el `PORTAL_URL` de producción.
+- **Fase 10 (pantallas del dueño)**: Inicio con `today`, "Recordar ahora", "Registrar pago" y "Anular pago", fecha acordada, "WhatsApp y QR", "Fotos y documentos", "No quiere recibir avisos" y "Me pidió volver a recibirlos", y el teléfono de contacto en Ajustes. La API ya está. [docs/mockups/fase-4b.md](docs/mockups/fase-4b.md) quedó superado en parte; lo dice arriba.
+- **Fase 4E (terminar contrato)**: decidir qué pasa al anular un pago de un contrato ya terminado, para que no quede una deuda que nadie ve.
+- **Fase 5 (mora)**: decidir si la mora se detiene mientras hay una fecha acordada vigente. Hoy `late_fee` no mira los acuerdos.
+- **Fase 7 (fecha acordada)**: marcar el acuerdo como incumplido cuando pasa sin pago y reanudar la secuencia de avisos. Hoy el estado visible ya vuelve a Atrasado, pero el acuerdo sigue activo en la base. Lo mismo si el inquilino paga todo después de la fecha.
+- **Automatización (ver comprobantes)**: falta una ruta para que el dueño **abra el archivo** de un comprobante que llegó por mensaje (`messages.media_key` y `payments.file_key`). Los que sube el dueño ya se abren desde "Fotos y documentos".
+- **Automatización: dominio definitivo (bloquea el envío de plantillas a Meta)**: la dirección del portal queda fija dentro del botón "Ver mi cuenta" de `bienvenida`. No enviar las plantillas a aprobación hasta tener el dominio y poner `PORTAL_URL`; cambiarlo después obliga a aprobarla otra vez. Exportarlas con el `PORTAL_URL` de producción.
 - **Plantilla `bienvenida`**: confirmar con Meta que acepta una respuesta rápida seguida de un botón de URL en ese orden (así se exporta y se envía).
 - **Hosting del portal (`mi.<dominio>`)**: servir solo `/i/*` (no el panel), responder `index.html` en esas rutas con `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` y `Cache-Control: no-store`, y **no registrar** la ruta completa en los logs del servidor ni del CDN: contiene el token.
 - **Fase 4C (SMS de respaldo)**: canal SMS (real y simulador) con un texto corto y el enlace del portal, por `messaging.send` y con las mismas reglas.
-- **Fase 5 (correo)**: la copia formal por correo de cada aviso debe incluir el enlace del portal, insertado al enviar y nunca guardado.
-- **Fase 7 (portal)**: los acuerdos con fechas, los recibos en PDF y las averías también deben verse en el portal, con los mismos servicios que WhatsApp. Hoy "Pagaré en otra fecha" solo crea el pendiente `promise_to_approve`.
+- **Fase 5 (correo), solo si se reactiva el portal**: la copia formal por correo de cada aviso debe incluir el enlace del portal, insertado al enviar y nunca guardado.
+- **Fase 7 (portal), solo si se reactiva el portal**: los acuerdos con fechas, los recibos en PDF y las averías también deben verse en el portal, con los mismos servicios que WhatsApp. Hoy "Pagaré en otra fecha" solo crea el pendiente `promise_to_approve`.
 - **Después del piloto**: decidir con datos si vale la pena ofrecer Web Push al inquilino. En iPhone exige añadir la página a la pantalla de inicio, así que no entra en v1.
 - **Revisión legal**: confirmar si algún registro de cobros (pagos, recibos) debe conservarse por ley después de eliminar la cuenta. Hoy la eliminación borra todo y solo queda `account_deletion_requests` (id de la organización, SHA-256 del correo, fechas).
 - **Fase de almacenamiento**: backend S3 en `app/services/storage.py` (hoy solo disco local). Al eliminar la cuenta ya se borra la carpeta `org/<id>/`; los documentos y fotos que se agreguen deben guardarse bajo ese mismo prefijo.
-- **Producción**: proveedor de correo real (hoy solo `console`, que se niega a correr en producción); correr uvicorn con `--proxy-headers` detrás del proxy para que los límites por IP vean la IP real; definir `SECRET_KEY`, `PORTAL_LINK_KEY`, `PANEL_URL`, `PORTAL_URL` y `CORS_ORIGINS`.
+- **Producción**: proveedor de correo real (hoy solo `console`, que se niega a correr en producción); correr uvicorn con `--proxy-headers` detrás del proxy para que los límites por IP vean la IP real; definir `SECRET_KEY`, `PANEL_URL` y `CORS_ORIGINS` (y `PORTAL_LINK_KEY` y `PORTAL_URL` solo si el portal está encendido).
 - **Cada noviembre**: agregar los feriados del año siguiente en `backend/app/domain/data/holidays_do.toml` cuando el Ministerio de Trabajo publique el calendario. `tests/test_holidays.py` falla si faltan.
-- **Fase de agentes (cobranza)**: conectar el dominio a los trabajos programados: cargo mensual (`ledger.rent_charges_through`), mora diaria (`late_fee_for_charge` + `late_fee_to_post`), secuencia automática de recordatorios (`reminders.SEQUENCE_TEMPLATES` + `messaging.send`, que ya valida, programa fuera de horario y elige plantilla o sesión) y pendientes al propietario (`escalation`).
+- **Fase de agentes (cobranza)**: conectar el dominio a los trabajos programados: cargo mensual (`ledger.rent_charges_through`), mora diaria (`late_fee_for_charge` + `late_fee_to_post`), secuencia de recordatorios (`reminders.reminder_template` elige el texto por el estado visible; el paso solo dice cuándo) + `messaging.send`, que ya valida y programa fuera de horario y pendientes al propietario (`escalation`).
 - **Fase de conciliación**: leer el comprobante con IA y reemplazar el pendiente "envió un comprobante" (`receipt_to_review`) por `payment_to_confirm` con el pago en `reported` (`payments.report_payment`), venga de WhatsApp o del portal. El archivo ya llega validado por contenido y guardado en `messages.media_key`.
 - **Fase 7 (recibos)**: subir el PDF con `LiveWhatsAppChannel.upload_media` y enviarlo como encabezado de la plantilla `recibo_enviado`.
 - **Fase 8**: asistente del propietario en `app/agents/owner_assistant.py`. El enrutador ya reconoce al propietario por `users.whatsapp_phone` y guarda sus mensajes; hoy responde un texto temporal.
-- **Producción (WhatsApp)**: registrar el webhook en Meta (`https://<api>/webhooks/whatsapp`, campo `messages`); enviar las 16 plantillas a aprobación (`scripts.export_whatsapp_templates`; la de recibo necesita un PDF de ejemplo subido con la API de carga reanudable); confirmar `WHATSAPP_GRAPH_VERSION` vigente.
+- **Producción (WhatsApp)**: registrar el webhook en Meta (`https://<api>/webhooks/whatsapp`, campo `messages`); enviar todas las plantillas a aprobación (`scripts.export_whatsapp_templates`; la de recibo necesita un PDF de ejemplo subido con la API de carga reanudable); confirmar `WHATSAPP_GRAPH_VERSION` vigente.
 - **Precios**: desde octubre de 2026 Meta cobra también los mensajes de servicio dentro de la ventana de 24 h, no solo las plantillas. Para definir los planes, usar la vista `monthly_outbound_message_counts` o `python -m scripts.messaging_usage --month AAAA-MM` (salientes por organización, por mes y por tipo: plantilla o sesión).
 - **Retención**: borrar a los 30 días los `whatsapp_inbound_events` de números desconocidos (guardan el teléfono) y limpiar `whatsapp_conversations` sin actividad.
 - **Fase 7 (recibos)**: asignar `organizations.next_receipt_number` con bloqueo de fila (`SELECT ... FOR UPDATE`) dentro de la transacción de confirmación del pago, más un test de dos confirmaciones simultáneas que no repitan número. Hoy solo existe la restricción única `(organization_id, number)` en `receipts`.

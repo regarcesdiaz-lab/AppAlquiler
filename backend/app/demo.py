@@ -3,16 +3,20 @@
 Dates are relative to "today" in the business time zone, so the demo always shows the same
 situation whenever it is loaded:
 
-* paid (x2)             every charge paid and confirmed
-* pending_confirmation  due 2 days ago; the tenant sent a receipt the AI read, not confirmed
-* promise               due 6 days ago; active promise to pay in 4 days
-* upcoming              due in 5 days; charge already posted, not paid yet
-* overdue               due 12 days ago (past the 3-day grace); late fee posted
+* paid (x2)   everything paid; one of them has a payment recorded twice and voided
+* partial     due 2 days ago, still in grace; half paid yesterday, with its receipt attached
+* promise     due 6 days ago; agreed to pay today
+* upcoming    due in 5 days; the contract ends in 20 days
+* overdue     due 12 days ago (past the 3-day grace); late fee posted, two notices sent
+
+As in v1: the notices went out from the owner's WhatsApp and the owner recorded every payment.
+Every contract has a real PDF attached.
 
 Run inside Docker:  docker compose exec api python -m scripts.seed_demo [--reset]
 """
 
 import datetime as dt
+import re
 import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -22,9 +26,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.channels.assisted import debt_text
 from app.core.timezone import business_zone
-from app.domain.formatting import format_dop
+from app.domain.formatting import format_days, format_dop, format_long_date
 from app.domain.ledger import LateFeeRules, late_fee_for_charge
+from app.domain.media import PDF
 from app.domain.periods import add_months, due_date, period_of
 from app.domain.rule_templates import PRESETS, RulePreset, RuleTemplate
 from app.models import (
@@ -33,8 +39,6 @@ from app.models import (
     Building,
     ConsentRecord,
     Document,
-    InboxItem,
-    Issue,
     Lease,
     LedgerEntry,
     Message,
@@ -54,23 +58,47 @@ from app.models.enums import (
     AssistantTone,
     ConsentMethod,
     DocumentType,
-    InboxItemType,
-    IssueStatus,
     LedgerEntryType,
     MessageChannel,
     MessageContentType,
     MessageDirection,
     MessageKind,
     MessageStatus,
-    NoticeChannel,
+    PaymentMethod,
     PaymentSource,
     PaymentStatus,
     PromiseCreator,
     UserRole,
 )
+from app.services.messaging import assisted_text, lease_params, recipient_for_lease, unit_label
+from app.services.storage import get_storage, organization_prefix
 
 DEMO_OWNER_EMAIL = "carmen.demo@example.com"
 HISTORY_MONTHS = 3
+
+
+def _pdf(*lines: str) -> bytes:
+    """A small, real one-page PDF, so the attached files open."""
+    shown = " ".join("({}) Tj T*".format(re.sub(r"([()\\])", r"\\\1", line)) for line in lines)
+    text = f"BT /F1 14 Tf 20 TL 72 720 Td {shown} ET".encode("cp1252")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(text), text),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ]
+    pdf, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    size = len(objects) + 1
+    return pdf + (
+        b"xref\n0 %d\n0000000000 65535 f \n%strailer\n<< /Size %d /Root 1 0 R >>\n"
+        b"startxref\n%d\n%%%%EOF\n" % (size, table, size, len(pdf))
+    )
 
 
 class DemoAlreadySeededError(RuntimeError):
@@ -79,7 +107,7 @@ class DemoAlreadySeededError(RuntimeError):
 
 class Scenario(StrEnum):
     PAID = "paid"
-    PENDING_CONFIRMATION = "pending_confirmation"
+    PARTIAL = "partial"
     PROMISE = "promise"
     UPCOMING = "upcoming"
     OVERDUE = "overdue"
@@ -97,6 +125,8 @@ class _TenantSpec:
     due_offset: int | None = None
     due_day: int | None = None
     flexible_rules: bool = False
+    ends_in: int | None = None  # days from today to the end of the contract
+    recorded_twice: bool = False
 
 
 _BUILDINGS = {
@@ -124,6 +154,7 @@ _TENANTS = [
         Decimal("25000.00"),
         Scenario.PAID,
         due_day=1,
+        recorded_twice=True,
     ),
     _TenantSpec(
         "palmas",
@@ -141,7 +172,7 @@ _TENANTS = [
         "Ana Peña",
         "+18495550103",
         Decimal("28000.00"),
-        Scenario.PENDING_CONFIRMATION,
+        Scenario.PARTIAL,
         due_offset=-2,
     ),
     _TenantSpec(
@@ -161,6 +192,7 @@ _TENANTS = [
         Decimal("35000.00"),
         Scenario.UPCOMING,
         due_offset=5,
+        ends_in=20,
     ),
     _TenantSpec(
         "mirador",
@@ -223,49 +255,79 @@ class _Builder:
             )
         )
 
-    def message(
+    def notice(self, lease: Lease, template: str, when: dt.datetime, **params: str) -> None:
+        """A notice the owner already sent from their own WhatsApp, with the catalog's text."""
+        to = recipient_for_lease(self.db, lease)
+        message = Message(
+            organization_id=self.org.id,
+            lease_id=lease.id,
+            tenant_id=lease.tenant_id,
+            channel=MessageChannel.ASSISTED,
+            direction=MessageDirection.OUTBOUND,
+            kind=MessageKind.COLLECTION_REMINDER,
+            contact_phone=to.phone,
+            content_type=MessageContentType.TEXT,
+            payload={
+                "template_key": template,
+                "template": {"params": lease_params(self.db, to)},
+                "assisted": params,
+            },
+            status=MessageStatus.SENT,
+            sent_at=when,
+            status_updated_at=when,
+            created_at=when,
+            updated_at=when,
+        )
+        message.body = assisted_text(self.db, message, to)
+        self.add(message)
+        self.event(
+            lease,
+            "notice.sent_by_owner",
+            ActorType.OWNER,
+            when,
+            message_id=str(message.id),
+            kind=MessageKind.COLLECTION_REMINDER.value,
+            template=template,
+        )
+
+    def attach(
         self,
         lease: Lease,
-        direction: MessageDirection,
-        body: str,
+        type_: DocumentType,
+        filename: str,
         when: dt.datetime,
-        template: str | None = None,
-    ) -> Message:
-        inbound = direction == MessageDirection.INBOUND
-        tenant = self.db.get(Tenant, lease.tenant_id)
-        is_reminder = template is not None and template.startswith("reminder_")
-        msg = self.add(
-            Message(
+        *lines: str,
+        payment: Payment | None = None,
+        note: str | None = None,
+    ) -> None:
+        document_id = uuid.uuid4()
+        key = f"{organization_prefix(self.org.id)}/documents/{document_id}.pdf"
+        get_storage().save(key, _pdf(*lines), PDF)
+        self.add(
+            Document(
+                id=document_id,
                 organization_id=self.org.id,
                 lease_id=lease.id,
-                tenant_id=lease.tenant_id,
-                channel=MessageChannel.WHATSAPP,
-                direction=direction,
-                kind=None
-                if inbound
-                else (MessageKind.COLLECTION_REMINDER if is_reminder else MessageKind.REPLY),
-                contact_phone=tenant.phone if tenant else None,
-                content_type=MessageContentType.TEMPLATE
-                if is_reminder
-                else MessageContentType.TEXT,
-                template=template,
-                body=body,
-                status=MessageStatus.RECEIVED if inbound else MessageStatus.READ,
-                provider_message_id=f"wamid.DEMO{uuid.uuid4().hex.upper()}",
-                sent_at=None if inbound else when,
+                type=type_,
+                payment_id=payment.id if payment else None,
+                note=note,
+                file_key=key,
+                original_filename=filename,
+                content_type=PDF,
+                uploaded_by_user_id=self.owner.id,
+                uploaded_at=when,
                 created_at=when,
-                updated_at=when,
             )
         )
         self.event(
             lease,
-            "message.received" if inbound else "message.sent",
-            ActorType.TENANT if inbound else ActorType.AGENT,
+            "attachment.added",
+            ActorType.OWNER,
             when,
-            message_id=str(msg.id),
-            template=template,
+            attachment_id=str(document_id),
+            type=type_.value,
+            payment_id=str(payment.id) if payment else None,
         )
-        return msg
 
     def charge(self, lease: Lease, period: str) -> None:
         when = self.at(due_date(period, lease.due_day) - dt.timedelta(days=7), 9)
@@ -289,32 +351,31 @@ class _Builder:
             amount=str(lease.rent_amount),
         )
 
-    def confirmed_payment(
-        self, lease: Lease, period: str, source: PaymentSource, bank_account: BankAccount
-    ) -> None:
-        paid_on = min(
-            due_date(period, lease.due_day) - dt.timedelta(days=1),
-            self.today - dt.timedelta(days=1),
-        )
-        reported_at = self.at(paid_on, 10, 30)
-        confirmed_at = self.at(paid_on, 18)
-        by_receipt = source == PaymentSource.WHATSAPP_RECEIPT
+    def payment(
+        self,
+        lease: Lease,
+        period: str,
+        amount: Decimal,
+        paid_on: dt.date,
+        method: PaymentMethod,
+        recorded_at: dt.datetime,
+    ) -> Payment:
+        """ "Registrar pago": confirmed at once, because the owner recorded it."""
+        reference = None if method == PaymentMethod.CASH else f"{uuid.uuid4().int % 10**10:010d}"
         payment = self.add(
             Payment(
                 organization_id=self.org.id,
                 lease_id=lease.id,
-                destination_bank_account_id=bank_account.id if by_receipt else None,
-                amount=lease.rent_amount,
+                amount=amount,
                 paid_on=paid_on,
-                bank="Banco Popular" if by_receipt else None,
-                reference=f"{uuid.uuid4().int % 10**10:010d}" if by_receipt else None,
+                method=method,
+                reference=reference,
                 status=PaymentStatus.CONFIRMED,
-                source=source,
-                file_key=f"demo/receipts/{uuid.uuid4()}.jpg" if by_receipt else None,
+                source=PaymentSource.OWNER_RECORDED,
                 confirmed_by_user_id=self.owner.id,
-                confirmed_at=confirmed_at,
-                created_at=reported_at,
-                updated_at=confirmed_at,
+                confirmed_at=recorded_at,
+                created_at=recorded_at,
+                updated_at=recorded_at,
             )
         )
         self.add(
@@ -323,31 +384,70 @@ class _Builder:
                 lease_id=lease.id,
                 payment_id=payment.id,
                 type=LedgerEntryType.PAYMENT,
-                amount=-lease.rent_amount,
+                amount=-amount,
                 period=period,
                 reference=f"Pago {period}",
-                created_at=confirmed_at,
+                created_at=recorded_at,
             )
         )
-        if by_receipt:
-            self.event(
-                lease,
-                "payment.reported",
-                ActorType.AGENT,
-                reported_at,
-                payment_id=str(payment.id),
-                amount=str(payment.amount),
-            )
         self.event(
             lease,
-            "payment.confirmed",
+            "payment.recorded",
             ActorType.OWNER,
-            confirmed_at,
+            recorded_at,
             payment_id=str(payment.id),
-            amount=str(payment.amount),
-            period=period,
+            amount=str(amount),
+            paid_on=paid_on.isoformat(),
+            method=method.value,
+            reference=reference,
         )
         self._confirmed.append(payment)
+        return payment
+
+    def rent_payment(self, lease: Lease, period: str, method: PaymentMethod) -> Payment:
+        """The whole rent, the day before it was due."""
+        paid_on = min(
+            due_date(period, lease.due_day) - dt.timedelta(days=1),
+            self.today - dt.timedelta(days=1),
+        )
+        when = self.at(paid_on, 18)
+        return self.payment(lease, period, lease.rent_amount, paid_on, method, when)
+
+    def recorded_twice(self, lease: Lease, period: str, original: Payment) -> None:
+        """ "Anular pago": the second one stays in the history, with its contrary movement."""
+        assert original.confirmed_at is not None and original.method is not None
+        reason = "Lo registré dos veces."
+        when = original.confirmed_at + dt.timedelta(minutes=2)
+        payment = self.payment(
+            lease, period, original.amount, original.paid_on, original.method, when
+        )
+        self._confirmed.remove(payment)  # no receipt for it
+        voided_at = when + dt.timedelta(minutes=5)
+        payment.status = PaymentStatus.VOIDED
+        payment.voided_at = payment.updated_at = voided_at
+        payment.voided_by_user_id = self.owner.id
+        payment.void_reason = reason
+        self.add(
+            LedgerEntry(
+                organization_id=self.org.id,
+                lease_id=lease.id,
+                payment_id=payment.id,
+                type=LedgerEntryType.ADJUSTMENT,
+                amount=payment.amount,
+                period=period,
+                reference=f"Anulación del pago {period}",
+                created_at=voided_at,
+            )
+        )
+        self.event(
+            lease,
+            "payment.voided",
+            ActorType.OWNER,
+            voided_at,
+            payment_id=str(payment.id),
+            amount=str(payment.amount),
+            reason=reason,
+        )
 
     def issue_receipts(self) -> None:
         """Number receipts in the order payments were confirmed, as production would."""
@@ -405,13 +505,8 @@ class _Builder:
 
     def build(self) -> DemoResult:
         today = self.today
-        account_start = due_date(add_months(period_of(today), -HISTORY_MONTHS - 1), 1)
-
-        # Automatic, so the simulator shows the conversations. New organizations start assisted;
-        # /dev/whatsapp switches this one.
-        self.org = self.add(
-            Organization(name="Inversiones Rodríguez", notice_channel=NoticeChannel.AUTOMATIC)
-        )
+        # Assisted, like every organization in v1. The tenants write to Carmen's own number.
+        self.org = self.add(Organization(name="Inversiones Rodríguez"))
         self.owner = self.add(
             User(
                 organization_id=self.org.id,
@@ -430,7 +525,7 @@ class _Builder:
         # Leases without rule_set_id use the organization's default rule set.
         self.rule_set("Estándar", standard, is_default=True)
         flexible_rules = self.rule_set("Flexible", PRESETS[RuleTemplate.FLEXIBLE], is_default=False)
-        bank_account = self.add(
+        self.add(
             BankAccount(
                 organization_id=self.org.id,
                 bank_name="Banco Popular",
@@ -462,7 +557,6 @@ class _Builder:
             lease = self._tenant_with_lease(
                 spec,
                 units[(spec.building, spec.unit)],
-                account_start,
                 flexible_rules if spec.flexible_rules else None,
             )
             result.leases[lease.id] = spec.scenario
@@ -473,21 +567,19 @@ class _Builder:
                 current_period = period_of(today + dt.timedelta(days=spec.due_offset))
 
             period = period_of(lease.start_date)
-            history_index = 0
+            methods = [PaymentMethod.TRANSFER, PaymentMethod.DEPOSIT, PaymentMethod.CASH]
+            last: Payment | None = None
             while period <= current_period:
                 self.charge(lease, period)
-                is_current = period == current_period
-                if spec.scenario == Scenario.PAID or not is_current:
-                    source = (
-                        PaymentSource.WHATSAPP_RECEIPT
-                        if history_index % 3 != 2
-                        else PaymentSource.MANUAL_CASH
-                    )
-                    self.confirmed_payment(lease, period, source, bank_account)
-                history_index += 1
+                if spec.scenario == Scenario.PAID or period != current_period:
+                    last = self.rent_payment(lease, period, methods[0])
+                methods.append(methods.pop(0))
                 period = add_months(period, 1)
+            if spec.recorded_twice:
+                assert last is not None
+                self.recorded_twice(lease, current_period, last)
 
-            self._scenario_details(spec, lease, current_period, bank_account, standard)
+            self._scenario_details(spec, lease, current_period, standard)
 
         self.issue_receipts()
         return result
@@ -496,7 +588,6 @@ class _Builder:
         self,
         spec: _TenantSpec,
         unit: Unit,
-        account_start: dt.date,
         rule_set: RuleSet | None,
     ) -> Lease:
         tenant = self.add(
@@ -507,7 +598,12 @@ class _Builder:
             due_day = spec.due_day
         else:
             due_day = (self.today + dt.timedelta(days=spec.due_offset)).day
-        start = due_date(add_months(period_of(self.today), -HISTORY_MONTHS), 1)
+        # A contract about to end started a year ago; the others, a few months ago.
+        months = HISTORY_MONTHS if spec.ends_in is None else 11
+        start = due_date(add_months(period_of(self.today), -months), 1)
+        end = add_years(start, 1)
+        if spec.ends_in is not None:
+            end = self.today + dt.timedelta(days=spec.ends_in)
         lease = self.add(
             Lease(
                 organization_id=self.org.id,
@@ -519,11 +615,11 @@ class _Builder:
                 deposit_amount=spec.rent * 2,
                 late_fee_agreed=True,
                 start_date=start,
-                end_date=add_years(start, 1),
+                end_date=end,
                 is_active=True,
             )
         )
-        signed_at = self.at(account_start + dt.timedelta(days=20), 11)
+        signed_at = self.at(start - dt.timedelta(days=10), 11)
         self.event(
             lease, "lease.created", ActorType.OWNER, signed_at, rent=str(spec.rent), due_day=due_day
         )
@@ -535,7 +631,7 @@ class _Builder:
                 method=ConsentMethod.CONTRACT_CLAUSE,
                 evidence=(
                     "Cláusula 12: el inquilino acepta recibir recordatorios de pago y recibos "
-                    "por WhatsApp. Puede darse de baja respondiendo BAJA."
+                    "por WhatsApp. Puede pedir en cualquier momento no recibirlos más."
                 ),
                 granted_at=signed_at,
             )
@@ -547,18 +643,14 @@ class _Builder:
             signed_at,
             method=ConsentMethod.CONTRACT_CLAUSE.value,
         )
-        self.add(
-            Document(
-                organization_id=self.org.id,
-                lease_id=lease.id,
-                type=DocumentType.LEASE_CONTRACT,
-                file_key=f"demo/documents/{uuid.uuid4()}.pdf",
-                original_filename=f"Contrato {unit.code} - {spec.name}.pdf",
-                content_type="application/pdf",
-                uploaded_by_user_id=self.owner.id,
-                uploaded_at=signed_at,
-                created_at=signed_at,
-            )
+        self.attach(
+            lease,
+            DocumentType.LEASE_CONTRACT,
+            f"Contrato {unit.code} - {spec.name}.pdf",
+            signed_at,
+            "Contrato de alquiler (datos de prueba)",
+            f"{unit_label(unit)}: {spec.name}",
+            f"Renta: {format_dop(spec.rent)}",
         )
         return lease
 
@@ -567,134 +659,70 @@ class _Builder:
         spec: _TenantSpec,
         lease: Lease,
         period: str,
-        bank_account: BankAccount,
         standard: RulePreset,
     ) -> None:
         today = self.today
-        first_name = spec.name.split()[0]
-        rent = format_dop(lease.rent_amount)
         due = due_date(period, lease.due_day)
+        unit = self.db.get(Unit, lease.unit_id)
+        assert unit is not None
+        debt = debt_text(unit_label(unit), lease.rent_amount, partial=False)
 
-        if spec.scenario == Scenario.PENDING_CONFIRMATION:
-            sent_at = self.at(today - dt.timedelta(days=1), 16, 40)
-            self.message(
+        if spec.scenario == Scenario.PARTIAL:
+            yesterday = today - dt.timedelta(days=1)
+            recorded_at = self.at(yesterday, 16, 40)
+            payment = self.payment(
                 lease,
-                MessageDirection.INBOUND,
-                "Buenas tardes, le envío el comprobante de la renta.",
-                sent_at,
+                period,
+                lease.rent_amount / 2,
+                yesterday,
+                PaymentMethod.TRANSFER,
+                recorded_at,
             )
-            payment = self.add(
-                Payment(
-                    organization_id=self.org.id,
-                    lease_id=lease.id,
-                    destination_bank_account_id=bank_account.id,
-                    amount=lease.rent_amount,
-                    paid_on=today - dt.timedelta(days=1),
-                    bank="Banreservas",
-                    reference="4589012367",
-                    status=PaymentStatus.REPORTED,
-                    source=PaymentSource.WHATSAPP_RECEIPT,
-                    file_key=f"demo/receipts/{uuid.uuid4()}.jpg",
-                    ai_extracted={
-                        "amount": str(lease.rent_amount),
-                        "currency": "DOP",
-                        "paid_on": (today - dt.timedelta(days=1)).isoformat(),
-                        "origin_bank": "Banreservas",
-                        "destination_bank": "Banco Popular",
-                        "destination_account_last4": bank_account.account_number[-4:],
-                        "reference": "4589012367",
-                        "confidence": 0.94,
-                    },
-                    created_at=sent_at,
-                    updated_at=sent_at,
-                )
-            )
-            self.event(
+            self.attach(
                 lease,
-                "payment.reported",
-                ActorType.AGENT,
-                sent_at,
-                payment_id=str(payment.id),
-                amount=str(payment.amount),
-            )
-            self.message(
-                lease,
-                MessageDirection.OUTBOUND,
-                f"Gracias, {first_name}. Recibimos tu comprobante y se lo pasamos a Carmen "
-                "para que lo confirme.",
-                sent_at + dt.timedelta(minutes=1),
-            )
-            self.add(
-                InboxItem(
-                    organization_id=self.org.id,
-                    lease_id=lease.id,
-                    payment_id=payment.id,
-                    type=InboxItemType.PAYMENT_TO_CONFIRM,
-                    summary=(
-                        f"{spec.name} reportó un pago de {format_dop(payment.amount)}. "
-                        "Revisa el comprobante y confírmalo."
-                    ),
-                    priority=1,
-                    created_at=sent_at,
-                    updated_at=sent_at,
-                )
+                DocumentType.RECEIPT,
+                "Comprobante de transferencia.pdf",
+                recorded_at + dt.timedelta(minutes=1),
+                "Comprobante de transferencia (datos de prueba)",
+                f"{spec.name}: {format_dop(payment.amount)}",
+                payment=payment,
+                note="Me lo mandó por WhatsApp.",
             )
 
         elif spec.scenario == Scenario.PROMISE:
             reminder_at = self.at(due + dt.timedelta(days=1), 9)
-            self.message(
+            self.notice(
                 lease,
-                MessageDirection.OUTBOUND,
-                f"Hola, {first_name}. Te recordamos que la renta de {rent} "
-                f"venció el día {due.day}.",
+                "aviso_gracia_mora",
                 reminder_at,
-                template="reminder_overdue",
+                deuda=debt,
+                fecha=format_long_date(due),
+                hasta=format_long_date(due + dt.timedelta(days=standard.grace_days)),
             )
-            asked_at = reminder_at + dt.timedelta(hours=2)
-            promised = today + dt.timedelta(days=4)
-            self.message(
-                lease,
-                MessageDirection.INBOUND,
-                f"Buenos días. Me pagan el {promised.day}, ¿puedo pagar ese día?",
-                asked_at,
-            )
+            agreed_at = reminder_at + dt.timedelta(hours=2)
+            note = "Me escribió que cobra ese día."
             promise = self.add(
                 PaymentPromise(
                     organization_id=self.org.id,
                     lease_id=lease.id,
-                    promised_date=promised,
-                    amount=None,
-                    created_by=PromiseCreator.TENANT,
-                    created_at=asked_at,
-                    updated_at=asked_at,
+                    promised_date=today,
+                    note=note,
+                    created_by=PromiseCreator.OWNER,
+                    created_at=agreed_at,
+                    updated_at=agreed_at,
                 )
             )
             self.event(
                 lease,
                 "promise.created",
-                ActorType.TENANT,
-                asked_at,
+                ActorType.OWNER,
+                agreed_at,
                 promise_id=str(promise.id),
-                promised_date=promised.isoformat(),
-            )
-            self.message(
-                lease,
-                MessageDirection.OUTBOUND,
-                f"Perfecto, {first_name}. Queda anotado para el {promised.day}. "
-                "Te escribimos ese día.",
-                asked_at + dt.timedelta(minutes=1),
+                promised_date=today.isoformat(),
+                note=note,
             )
 
         elif spec.scenario == Scenario.OVERDUE:
-            for days_after, template in ((4, "reminder_overdue"), (8, "reminder_overdue_final")):
-                self.message(
-                    lease,
-                    MessageDirection.OUTBOUND,
-                    f"Hola, {first_name}. La renta de {rent} venció el día "
-                    f"{due.day} y aún no la hemos recibido.",
-                    self.at(due + dt.timedelta(days=days_after), 9),
-                    template=template,
-                )
             fee_at = self.at(due + dt.timedelta(days=standard.grace_days + 1), 8)
             fee = late_fee_for_charge(
                 rent_amount=lease.rent_amount,
@@ -723,56 +751,15 @@ class _Builder:
             self.event(
                 lease, "late_fee.posted", ActorType.SYSTEM, fee_at, period=period, amount=str(fee)
             )
-            asked_at = self.at(today - dt.timedelta(days=1), 20, 15)
-            self.message(
-                lease,
-                MessageDirection.INBOUND,
-                "Buenas. ¿Puedo pagar la mitad ahora y la otra mitad a fin de mes?",
-                asked_at,
-            )
-            self.add(
-                InboxItem(
-                    organization_id=self.org.id,
-                    lease_id=lease.id,
-                    type=InboxItemType.TENANT_MESSAGE,
-                    summary=(
-                        f"{spec.name} pregunta si puede pagar la mitad ahora y la otra mitad "
-                        "a fin de mes."
-                    ),
-                    priority=2,
-                    created_at=asked_at,
-                    updated_at=asked_at,
+            owed = format_dop(lease.rent_amount + fee)
+            for days in (4, 8):
+                self.notice(
+                    lease,
+                    "aviso_firme",
+                    self.at(due + dt.timedelta(days=days), 9),
+                    dias=format_days(days),
+                    monto=owed,
                 )
-            )
-
-        elif spec.scenario == Scenario.UPCOMING:
-            reported_at = self.at(today - dt.timedelta(days=3), 13)
-            issue = self.add(
-                Issue(
-                    organization_id=self.org.id,
-                    lease_id=lease.id,
-                    description="Se está filtrando agua debajo del fregadero de la cocina.",
-                    photo_key=f"demo/issues/{uuid.uuid4()}.jpg",
-                    status=IssueStatus.OPEN,
-                    created_at=reported_at,
-                    updated_at=reported_at,
-                )
-            )
-            self.event(
-                lease, "issue.reported", ActorType.TENANT, reported_at, issue_id=str(issue.id)
-            )
-            self.add(
-                InboxItem(
-                    organization_id=self.org.id,
-                    lease_id=lease.id,
-                    issue_id=issue.id,
-                    type=InboxItemType.ISSUE_REPORTED,
-                    summary=f"{spec.name} reportó una avería: filtración debajo del fregadero.",
-                    priority=3,
-                    created_at=reported_at,
-                    updated_at=reported_at,
-                )
-            )
 
 
 def add_years(day: dt.date, years: int) -> dt.date:

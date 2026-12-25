@@ -1,4 +1,6 @@
-"""Cobros: payment history (filters, cursor pagination), Excel export, confirm and reject."""
+"""Cobros: payment history (filters, cursor pagination), Excel export and "Anular pago".
+
+Recording a payment is in ``lease_money``. Confirm and reject belong to the automation."""
 
 import datetime as dt
 import uuid
@@ -7,14 +9,21 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import Select, select, tuple_
 
-from app.api.deps import CurrentAuth, DbSession, decode_cursor, encode_cursor, get_owned
+from app.api.deps import (
+    AUTOMATION_ONLY,
+    CurrentAuth,
+    DbSession,
+    decode_cursor,
+    encode_cursor,
+    get_owned,
+)
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict
 from app.core.timezone import business_zone, local_today
 from app.models import Building, Lease, Organization, Payment, Tenant, Unit
-from app.models.enums import PaymentSource, PaymentStatus
+from app.models.enums import PaymentMethod, PaymentSource, PaymentStatus
 from app.services import payments as payment_service
 from app.services.exports import XLSX_MEDIA_TYPE, PaymentRow, payments_workbook
 
@@ -62,9 +71,13 @@ class PaymentOut(BaseModel):
     paid_on: dt.date
     status: PaymentStatus
     source: PaymentSource
+    method: PaymentMethod | None
     bank: str | None
     reference: str | None
+    note: str | None
     confirmed_at: dt.datetime | None
+    voided_at: dt.datetime | None
+    void_reason: str | None
     created_at: dt.datetime
     has_receipt_file: bool
 
@@ -127,9 +140,13 @@ def list_payments(
             paid_on=p.paid_on,
             status=p.status,
             source=p.source,
+            method=p.method,
             bank=p.bank,
             reference=p.reference,
+            note=p.note,
             confirmed_at=p.confirmed_at,
+            voided_at=p.voided_at,
+            void_reason=p.void_reason,
             created_at=p.created_at,
             has_receipt_file=p.file_key is not None,
         )
@@ -158,6 +175,7 @@ def export_payments(auth: CurrentAuth, db: DbSession, filters: Filters) -> Respo
                 unit_code=unit_code,
                 amount=p.amount,
                 status=p.status,
+                method=p.method,
                 source=p.source,
                 bank=p.bank,
                 reference=p.reference,
@@ -180,6 +198,51 @@ class PaymentActionOut(BaseModel):
     status: PaymentStatus
 
 
+class VoidIn(BaseModel):
+    reason: str = Field(max_length=300)
+
+    @field_validator("reason")
+    @classmethod
+    def _said(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Escribe el motivo de la anulación.")
+        return value.strip()
+
+
+class PaymentVoidedOut(PaymentActionOut):
+    voided_at: dt.datetime
+    void_reason: str
+
+
+@router.post(
+    "/{payment_id}/void",
+    response_model=PaymentVoidedOut,
+    operation_id="voidPayment",
+    responses={409: {"model": ErrorResponse}},
+)
+def void_payment(
+    payment_id: uuid.UUID, data: VoidIn, auth: CurrentAuth, db: DbSession
+) -> PaymentVoidedOut:
+    """The payment stays in the history as "Anulado"; a contrary movement cancels it."""
+    payment = get_owned(db, Payment, payment_id, auth.org_id, for_update=True)
+    if payment.status == PaymentStatus.VOIDED:
+        raise conflict("payment_already_voided", "Este pago ya está anulado.")
+    if payment.status != PaymentStatus.CONFIRMED:
+        raise conflict("payment_not_confirmed", "Solo puedes anular un pago registrado.")
+    lease = get_owned(db, Lease, payment.lease_id, auth.org_id, for_update=True)
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
+    payment_service.void_payment(db, payment, lease, org, data.reason, auth.user.id)
+    db.commit()
+    assert payment.voided_at is not None and payment.void_reason is not None
+    return PaymentVoidedOut(
+        id=payment.id,
+        status=payment.status,
+        voided_at=payment.voided_at,
+        void_reason=payment.void_reason,
+    )
+
+
 class RejectIn(BaseModel):
     reason: str = Field(min_length=1, max_length=300)
 
@@ -195,6 +258,8 @@ def _locked_reported(db: DbSession, payment_id: uuid.UUID, org_id: uuid.UUID) ->
     "/{payment_id}/confirm",
     response_model=PaymentActionOut,
     operation_id="confirmPayment",
+    include_in_schema=False,
+    dependencies=AUTOMATION_ONLY,
     responses={409: {"model": ErrorResponse}},
 )
 def confirm_payment(payment_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> PaymentActionOut:
@@ -211,6 +276,8 @@ def confirm_payment(payment_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> 
     "/{payment_id}/reject",
     response_model=PaymentActionOut,
     operation_id="rejectPayment",
+    include_in_schema=False,
+    dependencies=AUTOMATION_ONLY,
     responses={409: {"model": ErrorResponse}},
 )
 def reject_payment(

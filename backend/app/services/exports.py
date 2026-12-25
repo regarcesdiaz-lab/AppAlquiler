@@ -16,7 +16,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-from app.models.enums import PaymentSource, PaymentStatus
+from app.models.enums import PaymentMethod, PaymentSource, PaymentStatus
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -28,10 +28,17 @@ PAYMENT_STATUS_ES = {
     PaymentStatus.REPORTED: "Por confirmar",
     PaymentStatus.CONFIRMED: "Confirmado",
     PaymentStatus.REJECTED: "Rechazado",
+    PaymentStatus.VOIDED: "Anulado",
+}
+PAYMENT_METHOD_ES = {
+    PaymentMethod.TRANSFER: "Transferencia",
+    PaymentMethod.CASH: "Efectivo",
+    PaymentMethod.DEPOSIT: "Depósito",
+    PaymentMethod.OTHER: "Otro",
 }
 PAYMENT_SOURCE_ES = {
     PaymentSource.WHATSAPP_RECEIPT: "Comprobante por WhatsApp",
-    PaymentSource.MANUAL_CASH: "Efectivo",
+    PaymentSource.OWNER_RECORDED: "Registrado por ti",
     PaymentSource.CARD_LINK: "Enlace de pago",
     PaymentSource.OWNER_UPLOAD: "Comprobante subido por ti",
 }
@@ -69,6 +76,7 @@ class PaymentRow:
     unit_code: str
     amount: Decimal
     status: PaymentStatus
+    method: PaymentMethod | None
     source: PaymentSource
     bank: str | None
     reference: str | None
@@ -88,6 +96,7 @@ def payments_workbook(rows: Iterable[PaymentRow], zone: ZoneInfo) -> bytes:
             "Apartamento",
             "Monto",
             "Estado",
+            "Método",
             "Origen",
             "Banco",
             "Referencia",
@@ -106,6 +115,7 @@ def payments_workbook(rows: Iterable[PaymentRow], zone: ZoneInfo) -> bytes:
                 safe_cell_text(row.unit_code),
                 row.amount,  # Decimal: written as an exact number
                 PAYMENT_STATUS_ES[row.status],
+                PAYMENT_METHOD_ES[row.method] if row.method else None,
                 PAYMENT_SOURCE_ES[row.source],
                 safe_cell_text(row.bank),
                 safe_cell_text(row.reference),
@@ -115,8 +125,8 @@ def payments_workbook(rows: Iterable[PaymentRow], zone: ZoneInfo) -> bytes:
         current = sheet.max_row
         sheet.cell(current, 1).number_format = DATE_FORMAT
         sheet.cell(current, 5).number_format = MONEY_FORMAT
-        sheet.cell(current, 10).number_format = DATETIME_FORMAT
-    _autosize(sheet, [14, 28, 22, 14, 14, 15, 26, 18, 18, 18])
+        sheet.cell(current, 11).number_format = DATETIME_FORMAT
+    _autosize(sheet, [14, 28, 22, 14, 14, 15, 15, 26, 18, 18, 18])
     return _to_bytes(workbook)
 
 

@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.enums import ClientType, DevicePlatform, UserRole
-from app.schemas.common import ApiModel, EmailAddress, Name, Phone
+from app.schemas.common import ApiModel, EmailAddress, Name, Phone, SensitiveIn
 
 EXPO_TOKEN_PATTERN = r"^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_\-]+\]$"
 
@@ -91,7 +91,9 @@ class MessageOut(BaseModel):
     message: str
 
 
-class MeUpdate(BaseModel):
+class MeUpdate(SensitiveIn):
+    """``current_password`` only matters when the phone changes."""
+
     full_name: Name | None = None
     whatsapp_phone: Phone | None = None
 
