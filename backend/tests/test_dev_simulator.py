@@ -36,10 +36,22 @@ def chat(client: TestClient, viewing: bool = True) -> dict:
     return response.json()
 
 
-def test_page_is_served(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    ("automation", "title"),
+    [(False, "Panel de pruebas del dueño"), (True, "Simulador de WhatsApp")],
+)
+def test_page_is_served_with_its_name_and_two_zones(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, automation: bool, title: str
+) -> None:
+    monkeypatch.setattr(get_settings(), "AUTOMATION_ENABLED", automation)
     response = client.get("/dev/whatsapp")
     assert response.status_code == 200
-    assert "Simulador de WhatsApp" in response.text
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    assert f"<title>{title} · AlquilerApp</title>" in response.text
+    assert f"<h1>{title}</h1>" in response.text and "{{page_title}}" not in response.text
+    assert ("Simulador de WhatsApp" in response.text) is automation
+    for zone in ("Lo que hace el dueño en la app", "Lo que recibe el inquilino en su WhatsApp"):
+        assert zone in response.text
 
 
 def test_simulator_does_not_exist_in_production(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -120,11 +120,11 @@ El inquilino habla con el dueño por el **WhatsApp del dueño**. La app prepara 
 - **Inicio**: `GET /v1/home` devuelve `today` con los avisos por enviar, las fechas acordadas de hoy, los contratos que terminan en 30 días o menos y los atrasos largos.
 - **Datos que van en los avisos**: crear, cambiar o borrar una cuenta bancaria y cambiar el teléfono piden la contraseña (`current_password`) o haber entrado en los últimos 15 minutos. En el primer ingreso no se pide.
 
-**Simulador** (solo desarrollo): <http://localhost:8000/dev/whatsapp>. Hace de pantalla del dueño hasta que la app la tenga (fase 10). No tiene autenticación: solo existe con `APP_ENV` distinto de `production` y `MESSAGING_MODE=simulator`.
+**Panel de pruebas del dueño** (solo desarrollo): <http://localhost:8000/dev/whatsapp>. Hace de pantalla del dueño hasta que la app la tenga (fase 10). Arriba está lo que hace el dueño en la app; abajo, el aviso listo como lo recibe el inquilino en su WhatsApp. Con `AUTOMATION_ENABLED=true` se llama "Simulador de WhatsApp". No tiene autenticación: solo existe con `APP_ENV` distinto de `production` y `MESSAGING_MODE=simulator`.
 
 **Probarlo** con los datos demo:
 
-1. Elige a Pedro Almonte y toca "Recordar ahora". Aparece el aviso con su texto y su enlace `wa.me`.
+1. Elige a Pedro Almonte y toca "Recordar ahora". Arriba aparece el aviso con su enlace `wa.me`; abajo, su texto como lo recibe Pedro. Solo funciona de lunes a sábado de 8:00 a 19:00 y nunca en feriados.
 2. Toca "WhatsApp y QR": es el chat del inquilino con Carmen.
 3. En "Registrar pago y fecha acordada", registra una parte. El monto del aviso se actualiza solo.
 4. Anula ese pago con un motivo. El balance vuelve a ser el de antes.
@@ -301,8 +301,8 @@ Remove-Item "$env:TEMP\uupm" -Recurse -Force
 - **Plantilla `bienvenida`**: confirmar con Meta que acepta una respuesta rápida seguida de un botón de URL en ese orden (así se exporta y se envía).
 - **Hosting del portal (`mi.<dominio>`)**: servir solo `/i/*` (no el panel), responder `index.html` en esas rutas con `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` y `Cache-Control: no-store`, y **no registrar** la ruta completa en los logs del servidor ni del CDN: contiene el token.
 - **Fase 4C (SMS de respaldo)**: canal SMS (real y simulador) con un texto corto y el enlace del portal, por `messaging.send` y con las mismas reglas.
-- **Fase 5 (correo)**: la copia formal por correo de cada aviso debe incluir el enlace del portal, insertado al enviar y nunca guardado.
-- **Fase 7 (portal)**: los acuerdos con fechas, los recibos en PDF y las averías también deben verse en el portal, con los mismos servicios que WhatsApp. Hoy "Pagaré en otra fecha" solo crea el pendiente `promise_to_approve`.
+- **Fase 5 (correo), solo si se reactiva el portal**: la copia formal por correo de cada aviso debe incluir el enlace del portal, insertado al enviar y nunca guardado.
+- **Fase 7 (portal), solo si se reactiva el portal**: los acuerdos con fechas, los recibos en PDF y las averías también deben verse en el portal, con los mismos servicios que WhatsApp. Hoy "Pagaré en otra fecha" solo crea el pendiente `promise_to_approve`.
 - **Después del piloto**: decidir con datos si vale la pena ofrecer Web Push al inquilino. En iPhone exige añadir la página a la pantalla de inicio, así que no entra en v1.
 - **Revisión legal**: confirmar si algún registro de cobros (pagos, recibos) debe conservarse por ley después de eliminar la cuenta. Hoy la eliminación borra todo y solo queda `account_deletion_requests` (id de la organización, SHA-256 del correo, fechas).
 - **Fase de almacenamiento**: backend S3 en `app/services/storage.py` (hoy solo disco local). Al eliminar la cuenta ya se borra la carpeta `org/<id>/`; los documentos y fotos que se agreguen deben guardarse bajo ese mismo prefijo.

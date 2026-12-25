@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Simulador de WhatsApp · AlquilerApp</title>
+<title>{{page_title}} · AlquilerApp</title>
 <style>
   /* Tokens from docs/BRAND.md. Development tool: never served in production. */
   :root {
@@ -53,9 +53,13 @@
   button.action.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
   @media (prefers-color-scheme: dark) { button.action.primary { color: #121414; } }
   button.action:disabled { opacity: .5; cursor: not-allowed; }
-  main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; }
+  main { display: grid; grid-template-rows: auto auto 1fr auto; min-width: 0; }
   .chat-head { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .chat-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  .zone { margin: 16px 0 0; font-size: 15px; font-weight: 600; }
+  .feed-head { padding: 12px 16px 0; }
+  .feed-head .zone { margin: 0; }
+  .feed-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
   .chat-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
   .feed { overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
   .empty { color: var(--muted); margin: auto; text-align: center; max-width: 420px; }
@@ -101,7 +105,7 @@
 </head>
 <body>
 <header class="top">
-  <h1>Simulador de WhatsApp</h1>
+  <h1>{{page_title}}</h1>
   <span>Solo desarrollo. Nada sale de tu computadora.</span>
 </header>
 <div class="layout">
@@ -119,8 +123,13 @@
     <div class="chat-head">
       <h2 id="chat-title">Elige un número</h2>
       <p id="chat-window">Los números de prueba están en la lista.</p>
+      <h3 class="zone">Lo que hace el dueño en la app</h3>
       <div id="chat-leases"></div>
       <div id="chat-qr"></div>
+    </div>
+    <div class="feed-head">
+      <h3 class="zone">Lo que recibe el inquilino en su WhatsApp</h3>
+      <p id="feed-note"></p>
     </div>
     <div class="feed" id="feed" aria-live="polite">
       <p class="empty" id="intro"></p>
@@ -167,7 +176,7 @@
   let lastLeases = "";
   let moneyOpen = false;
   let features = { automation: false, portal: false };
-  const EMPTY_OFF = "En esta versión el inquilino te escribe a tu propio WhatsApp: aquí no llegan mensajes. Usa los botones de arriba para preparar avisos y registrar pagos.";
+  const EMPTY_OFF = "No hay ningún aviso listo para este número.";
   const EMPTY_ON = "Todavía no hay mensajes con este número. Escribe MENÚ para empezar.";
 
   const $ = (id) => document.getElementById(id);
@@ -315,7 +324,6 @@
     return el("div", { class: "notice" }, [
       el("div", { class: "meta" }, [el("strong", { text: `Aviso listo para enviar · ${names[n.kind] || n.kind}` })]),
       n.reason || n.warning ? el("p", { class: "why", text: n.warning || n.reason }) : null,
-      n.text ? el("div", { class: "body", text: n.text }) : null,
       n.can_send ? el("div", { class: "row", style: "margin-top:8px" }, [
         el("a", { class: "action", text: "Enviar por WhatsApp", href: n.whatsapp_url, target: "_blank", rel: "noreferrer" }),
         el("button", { class: "action", type: "button", text: "Copiar texto", onclick: () => navigator.clipboard.writeText(n.text) }),
@@ -323,6 +331,9 @@
       ]) : null,
     ]);
   }
+
+  // The ready notice as the tenant will see it: a chat bubble with text only.
+  const noticeBubble = (text) => el("div", { class: "bubble out" }, [el("div", { class: "body", text })]);
 
   const METHODS = { transfer: "Transferencia", cash: "Efectivo", deposit: "Depósito", other: "Otro" };
   const money = (value) => `RD$${Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
@@ -418,18 +429,22 @@
       const leases = JSON.stringify(data.leases);
       if (leases !== lastLeases) {
         lastLeases = leases;
-        $("chat-leases").replaceChildren(...data.leases.map(renderLease));
+        $("chat-leases").replaceChildren(...(data.leases.length
+          ? data.leases.map(renderLease)
+          : [el("p", { text: "Este número no es de un inquilino con contrato." })]));
       }
       $("scheduled-panel").hidden = !data.scheduled.length;
       $("scheduled").replaceChildren(...data.scheduled.map((s) =>
         el("li", { text: `${formatTime(s.scheduled_for)}: ${s.body.slice(0, 90)}${s.body.length > 90 ? "…" : ""}` })));
-      const signature = JSON.stringify(data.entries);
+      const ready = data.leases.flatMap((l) => l.notices).map((n) => n.text).filter(Boolean);
+      $("feed-note").textContent = ready.length ? "Así le llega cuando el dueño lo envía." : "";
+      const signature = JSON.stringify([data.entries, ready]);
       if (signature === lastRender) return;
       lastRender = signature;
       const feed = $("feed");
       const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
-      feed.replaceChildren(...(data.entries.length
-        ? data.entries.map((e) => e.direction === "out" ? renderOut(e) : renderIn(e))
+      feed.replaceChildren(...(data.entries.length || ready.length
+        ? [...data.entries.map((e) => e.direction === "out" ? renderOut(e) : renderIn(e)), ...ready.map(noticeBubble)]
         : [el("p", { class: "empty", text: features.automation ? EMPTY_ON : EMPTY_OFF })]));
       if (atBottom) feed.scrollTop = feed.scrollHeight;
     } catch (e) { showError(`No pudimos actualizar el chat: ${e.message}`); }
@@ -495,7 +510,7 @@
     const intro = $("intro");
     if (intro) intro.textContent = on.automation
       ? "Los mensajes que envía la plataforma aparecen a la izquierda; los que escribes tú, a la derecha. Puedes tocar los botones y las opciones de las listas."
-      : EMPTY_OFF;
+      : "Elige un inquilino para ver el aviso que está listo.";
     lastLeases = "";
     loadContacts();
   }).catch((e) => showError(e.message));

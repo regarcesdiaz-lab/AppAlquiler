@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 
@@ -67,6 +67,7 @@ from app.services.notices import list_notices
 
 router = APIRouter(prefix="/dev/whatsapp", include_in_schema=False)
 PAGE = Path(__file__).resolve().parent / "static" / "simulator.html"
+OWNER_PANEL_TITLE = "Panel de pruebas del dueño"  # v1: there is no central number
 SIMULATED_PHONE_NUMBER_ID = "SIMULATOR"
 # A status for a message whose send hasn't committed yet waits for the next refresh.
 STATUS_GRACE = dt.timedelta(seconds=5)
@@ -170,8 +171,9 @@ def _meta_message(data: SimulatedMessage, phone: str, provider_id: str) -> dict[
 
 
 @router.get("")
-def page() -> FileResponse:
-    return FileResponse(PAGE, media_type="text/html; charset=utf-8")
+def page() -> HTMLResponse:
+    title = "Simulador de WhatsApp" if get_settings().AUTOMATION_ENABLED else OWNER_PANEL_TITLE
+    return HTMLResponse(PAGE.read_text(encoding="utf-8").replace("{{page_title}}", title))
 
 
 @router.get("/api/features")
