@@ -180,7 +180,8 @@ def test_onboarding_steps_follow_the_data(client: TestClient, db_session: Sessio
             "holder_name": "Carmen",
         },
     )
-    ok(client, "POST", "/v1/units", owner.headers, json={"code": "Casa"})
+    home = {"name": "Casa Naco", "type": "single_house", "address": "Naco"}
+    ok(client, "POST", "/v1/properties", owner.headers, json=home)
     body = ok(client, "GET", "/v1/onboarding", owner.headers).json()
     assert body["completed"] is True
 

@@ -120,6 +120,7 @@ class Lease(OrgScopedMixin, TimestampMixin, Base):
         CheckConstraint("deposit_amount >= 0", name="deposit_amount_non_negative"),
         CheckConstraint("due_day BETWEEN 1 AND 31", name="due_day_range"),
         CheckConstraint("end_date IS NULL OR end_date >= start_date", name="end_after_start"),
+        CheckConstraint(r"billed_from ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'", name="billed_from_format"),
         # A unit has at most one active lease: "occupied" == has an active lease.
         Index("uq_leases_active_unit", "unit_id", unique=True, postgresql_where=text("is_active")),
         # Home screen: active leases of the organization.
@@ -137,7 +138,11 @@ class Lease(OrgScopedMixin, TimestampMixin, Base):
     # A late fee is only charged when the contract says so, whatever the rule set has.
     late_fee_agreed: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     start_date: Mapped[dt.date]
+    # While the lease is active, the contract's end: once past, the tenant still lives there and
+    # is still charged every month. Unlinking replaces it with the day they moved out.
     end_date: Mapped[dt.date | None]
+    # First month the app charges rent for: never earlier than the month the tenant was added.
+    billed_from: Mapped[str] = mapped_column(String(7))
     is_active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
 
 

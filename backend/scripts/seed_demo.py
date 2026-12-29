@@ -53,7 +53,7 @@ def main() -> int:
 
     scenarios = sorted(result.leases.values())
     print(f"Demo organization {result.organization_id} created.")
-    print(f"Leases by scenario: {', '.join(scenarios)}; 1 vacant unit.")
+    print(f"Leases by scenario: {', '.join(scenarios)}; 2 vacant units, 1 former tenant.")
     print(f"Sign in: {DEMO_OWNER_EMAIL} / {DEMO_PASSWORD}")
     return 0
 

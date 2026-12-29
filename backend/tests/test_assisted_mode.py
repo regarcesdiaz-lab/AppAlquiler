@@ -36,6 +36,7 @@ from app.services.messaging import apply_status, notice_channel, notice_expiry, 
 from tests.api_utils import (
     Owner,
     Portfolio,
+    adjust,
     lease_payload,
     make_owner,
     make_portfolio,
@@ -353,12 +354,13 @@ def test_the_welcome_waits_a_week(
     assert notices(client, owner) == []
 
 
-def test_ending_the_lease_clears_its_notices(
+def test_unlinking_the_tenant_clears_their_notices(
     client: TestClient, owner: Owner, portfolio: Portfolio
 ) -> None:
     prepared(client, owner, portfolio)
-    end = {"end_date": "2026-11-23"}
-    ok(client, "POST", f"/v1/leases/{portfolio.lease.id}/end", owner.headers, json=end)
+    assert adjust(client, owner, portfolio.lease.id, "25000", "Se fue sin pagar").status_code == 201
+    out = {"moved_out_on": "2026-11-23"}
+    ok(client, "POST", f"/v1/leases/{portfolio.lease.id}/unlink", owner.headers, json=out)
     assert notices(client, owner) == []
 
 

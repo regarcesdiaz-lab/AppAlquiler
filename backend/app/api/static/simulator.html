@@ -88,6 +88,9 @@
   .payment { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
   .payment.voided span:first-child { text-decoration: line-through; color: var(--muted); }
   .chat-head { max-height: 70vh; overflow-y: auto; }
+  .chat-head.alone { max-height: none; }
+  .preview { border-left: 3px solid var(--pending); padding: 4px 12px; margin-top: 8px; font-size: 14px; }
+  .preview p { color: inherit; font-size: 14px; }
   .notice .why { color: var(--pending); font-size: 13px; margin: 0 0 4px; }
   a.action { display: inline-flex; align-items: center; text-decoration: none; }
   .qr { display: block; width: 180px; height: 180px; margin-top: 8px; border-radius: var(--radius-control); }
@@ -110,6 +113,8 @@
 </header>
 <div class="layout">
   <aside>
+    <h2>Propiedades</h2>
+    <div id="properties"></div>
     <h2>Números de prueba</h2>
     <div id="contacts" role="list"></div>
     <h2>Otro número</h2>
@@ -123,11 +128,12 @@
     <div class="chat-head">
       <h2 id="chat-title">Elige un número</h2>
       <p id="chat-window">Los números de prueba están en la lista.</p>
-      <h3 class="zone">Lo que hace el dueño en la app</h3>
+      <div id="property"></div>
+      <h3 class="zone" id="owner-zone">Lo que hace el dueño en la app</h3>
       <div id="chat-leases"></div>
       <div id="chat-qr"></div>
     </div>
-    <div class="feed-head">
+    <div class="feed-head" id="feed-head">
       <h3 class="zone">Lo que recibe el inquilino en su WhatsApp</h3>
       <p id="feed-note"></p>
     </div>
@@ -174,7 +180,10 @@
   let current = null;
   let lastRender = "";
   let lastLeases = "";
+  let currentProperty = null;
+  let lastProperties = "";
   let moneyOpen = false;
+  let unlinkOpen = false;
   let features = { automation: false, portal: false };
   const EMPTY_OFF = "No hay ningún aviso listo para este número.";
   const EMPTY_ON = "Todavía no hay mensajes con este número. Escribe MENÚ para empezar.";
@@ -245,6 +254,7 @@
 
   function open(phone, name) {
     current = phone;
+    showProperty(null);
     lastRender = "";
     lastLeases = "";
     $("chat-qr").replaceChildren();
@@ -315,7 +325,13 @@
 
   async function act(work) {
     showError("");
-    try { await work(); lastLeases = ""; await refresh(); }
+    try {
+      await work();
+      lastLeases = "";
+      if (currentProperty) await renderProperty();
+      loadProperties();
+      await refresh();
+    }
     catch (e) { showError(e.message); }
   }
 
@@ -342,7 +358,7 @@
   async function confirmable(send) {
     try { await send(false); }
     catch (e) {
-      if (!["possible_duplicate", "extension_over_limit"].includes(e.code)) throw e;
+      if (!["possible_duplicate", "extension_over_limit", "lease_ended_debt", "credit_in_favour"].includes(e.code)) throw e;
       showError(e.message, () => act(() => send(true)));
       return;
     }
@@ -359,26 +375,72 @@
     return form;
   }
 
+  // One key per form: a double tap records one payment or one adjustment.
+  function payForm(leaseId, owed, today) {
+    const key = crypto.randomUUID();
+    return ownerForm("Registrar pago", [
+      ["Monto", el("input", { name: "amount", type: "number", min: "0.01", step: "0.01", required: "", value: Number(owed) || "" })],
+      ["Fecha", el("input", { name: "paid_on", type: "date", required: "", max: today, value: today })],
+      ["Método", el("select", { name: "method" }, Object.entries(METHODS).map(([value, text]) => el("option", { value, text })))],
+    ], (data) => act(() => confirmable((confirm) => post(`/leases/${leaseId}/payments`, { ...data, confirm }, { "Idempotency-Key": key }))));
+  }
+
+  function adjustForm(leaseId, amount) {
+    const key = crypto.randomUUID();
+    return ownerForm("Ajustar balance", [
+      ["Monto", el("input", { name: "amount", type: "number", min: "0.01", step: "0.01", required: "", value: amount })],
+      ["Efecto", el("select", { name: "direction" }, [el("option", { value: "reduce", text: "Debe menos" }), el("option", { value: "increase", text: "Debe más" })])],
+      ["Motivo", el("input", { name: "reason", type: "text", required: "", minlength: "3", maxlength: "300", placeholder: "Se fue sin pagar" })],
+    ], (data) => act(() => post(`/leases/${leaseId}/adjustments`, data, { "Idempotency-Key": key })));
+  }
+
+  function renderPayment(p) {
+    return el("div", { class: `payment ${p.voided ? "voided" : ""}` }, [
+      el("span", { text: `${money(p.amount)} · ${p.text}` }),
+      p.voided ? el("span", { class: "tag off", text: `Anulado · ${p.void_reason}` }) : ownerForm("Anular pago", [
+        ["Motivo", el("input", { name: "reason", type: "text", required: "", maxlength: "300" })],
+      ], (data) => act(() => confirmable((confirm) => post(`/payments/${p.id}/void`, { ...data, confirm })))),
+    ]);
+  }
+
+  // First what they owe that day, then "Desvincular".
+  function renderUnlink(l) {
+    const preview = el("div");
+    return el("details", { ...(unlinkOpen ? { open: "" } : {}), ontoggle: (event) => { unlinkOpen = event.target.open; } }, [
+      el("summary", { text: "Ajustar balance y desvincular" }),
+      adjustForm(l.lease_id, Number(l.amount_due) || ""),
+      ownerForm("Ver lo que falta", [
+        ["Fecha de salida", el("input", { name: "moved_out_on", type: "date", required: "", max: l.today, value: l.today })],
+      ], async ({ moved_out_on }) => {
+        showError("");
+        try {
+          const plan = await call(`/leases/${l.lease_id}/unlink?moved_out_on=${moved_out_on}`);
+          const lines = (title, items) => items.length ? [el("p", { text: title }), el("ul", {}, items.map((i) => el("li", { text: `${i.text}: ${money(i.amount)}` })))] : [];
+          preview.replaceChildren(el("div", { class: "preview" }, [
+            plan.exit_month ? el("p", { text: plan.exit_month }) : null,
+            ...lines("Falta por pagar:", plan.pending),
+            ...lines("Se cancela, porque es después de la salida:", plan.cancelled),
+            el("p", { text: plan.warning || "No debe nada. Ya lo puedes desvincular." }),
+            el("button", { class: "action primary", type: "button", text: "Desvincular", onclick: () => act(() => confirmable(async (confirm) => {
+              await post(`/leases/${l.lease_id}/unlink`, { moved_out_on, confirm });
+              loadContacts();
+            })) }),
+          ]));
+        } catch (e) { showError(e.message); }
+      }),
+      preview,
+    ]);
+  }
+
   function renderMoney(l) {
-    const key = crypto.randomUUID(); // one per form: a double tap records one payment
-    const method = el("select", { name: "method" }, Object.entries(METHODS).map(([value, text]) => el("option", { value, text })));
     return el("details", { ...(moneyOpen ? { open: "" } : {}), ontoggle: (event) => { moneyOpen = event.target.open; } }, [
       el("summary", { text: "Registrar pago y fecha acordada" }),
-      ownerForm("Registrar pago", [
-        ["Monto", el("input", { name: "amount", type: "number", min: "0.01", step: "0.01", required: "", value: Number(l.amount_due) || "" })],
-        ["Fecha", el("input", { name: "paid_on", type: "date", required: "", max: l.today, value: l.today })],
-        ["Método", method],
-      ], (data) => act(() => confirmable((confirm) => post(`/leases/${l.lease_id}/payments`, { ...data, confirm }, { "Idempotency-Key": key })))),
+      payForm(l.lease_id, l.amount_due, l.today),
       ownerForm("Acordar fecha", [
         ["Fecha acordada", el("input", { name: "promised_date", type: "date", required: "", min: l.today })],
         ["Nota", el("input", { name: "note", type: "text", maxlength: "500" })],
       ], (data) => act(() => confirmable((confirm) => post(`/leases/${l.lease_id}/promises`, { ...data, confirm })))),
-      el("div", { style: "margin-top:8px" }, l.payments.map((p) => el("div", { class: `payment ${p.voided ? "voided" : ""}` }, [
-        el("span", { text: `${money(p.amount)} · ${p.paid_on} · ${METHODS[p.method] || "Sin método"}` }),
-        p.voided ? el("span", { class: "tag off", text: `Anulado · ${p.void_reason}` }) : ownerForm("Anular pago", [
-          ["Motivo", el("input", { name: "reason", type: "text", required: "", maxlength: "300" })],
-        ], (data) => act(() => post(`/payments/${p.id}/void`, data))),
-      ]))),
+      el("div", { style: "margin-top:8px" }, l.payments.map(renderPayment)),
     ]);
   }
 
@@ -415,10 +477,146 @@
       ]),
       ...l.notices.map(renderNotice),
       renderMoney(l),
+      renderUnlink(l),
     ]);
   }
 
+  // -- properties -----------------------------------------------------------------------------
+
+  const TYPES = { apartments: "Residencial de apartamentos", houses: "Residencial de casas", single_house: "Casa individual" };
+  const input = (name, type, props = {}) => el("input", { name, type, ...props });
+  const check = (name) => el("input", { name, type: "checkbox", value: "1" });
+
+  async function loadProperties() {
+    try {
+      const list = await call("/organizations");
+      const signature = JSON.stringify([list, currentProperty]);
+      if (signature === lastProperties || $("properties").contains(document.activeElement)) return;
+      lastProperties = signature;
+      $("properties").replaceChildren(...list.flatMap((org) => [
+        el("small", { text: org.org }),
+        ...org.properties.map((p) => el("button", {
+          class: "contact", type: "button", "aria-current": String(p.id === currentProperty),
+          onclick: () => openProperty(p.id),
+        }, [
+          el("strong", { text: p.archived_at ? `${p.name} (archivada)` : p.name }),
+          el("small", { text: `${p.type_name} · ${p.units_occupied} de ${p.units_total} ocupadas` }),
+          el("small", { text: `${money(p.collected)} de ${money(p.expected)}` }),
+          el("span", { class: `tag ${p.status.state}`, text: p.status.label }),
+          p.former_debt ? el("small", { text: p.former_debt.text }) : null,
+        ])),
+        el("p", { text: `Cobrado ${money(org.month.collected)} de ${money(org.month.expected)} · Recibido ${money(org.month.received)}` }),
+        el("a", { class: "action", target: "_blank", href: api(`/organizations/${org.org_id}/report.pdf`), text: "Generar reporte" }),
+        el("details", {}, [
+          el("summary", { text: "Agregar propiedad" }),
+          ownerForm("Agregar propiedad", [
+            ["Nombre", input("name", "text", { required: "" })],
+            ["Tipo", el("select", { name: "type" }, Object.entries(TYPES).map(([value, text]) => el("option", { value, text })))],
+            ["Dirección", input("address", "text", { required: "" })],
+            ["Unidades, separadas por comas", input("units", "text", { placeholder: "1A, 1B" })],
+          ], (data) => act(async () => {
+            const units = data.units.split(",").map((u) => u.trim()).filter(Boolean);
+            const made = await post(`/organizations/${org.org_id}/properties`, { ...data, units });
+            document.activeElement.blur();
+            await openProperty(made.id);
+          })),
+        ]),
+      ]));
+    } catch (e) { showError(`No pudimos cargar las propiedades: ${e.message}`); }
+  }
+
+  function showProperty(id) {
+    currentProperty = id;
+    lastProperties = "";
+    ["owner-zone", "feed-head", "feed"].forEach((x) => { $(x).hidden = Boolean(id); });
+    $("feed").style.display = id ? "none" : "";
+    document.querySelector(".chat-head").classList.toggle("alone", Boolean(id));
+    if (!id) $("property").replaceChildren();
+    else $("chat-leases").replaceChildren();
+    $("chat-qr").replaceChildren();
+    $("composer").hidden = Boolean(id) || !features.automation;
+  }
+
+  async function openProperty(id) {
+    current = null;
+    showProperty(id);
+    showError("");
+    await renderProperty();
+    loadContacts();
+    loadProperties();
+  }
+
+  async function renderProperty() {
+    const { org_id, property: p, payments } = await call(`/properties/${currentProperty}`);
+    if (p.id !== currentProperty) return;
+    $("chat-title").textContent = p.name;
+    $("chat-window").textContent = [p.type_name, p.address, `cobrado ${money(p.collected)} de ${money(p.expected)}`].filter(Boolean).join(" · ");
+    const vacant = p.units.filter((u) => !u.lease_id);
+    const single = p.type === "single_house";
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: ZONE });
+    const change = (action) => () => act(async () => {
+      await call(`/properties/${p.id}/${action}`, { method: "POST" });
+      if (action === "delete") { showProperty(null); $("chat-title").textContent = "Elige un número"; }
+      loadProperties();
+    });
+    $("property").replaceChildren(...[
+      el("div", { class: "row" }, [
+        el("a", { class: "action", target: "_blank", href: api(`/organizations/${org_id}/report.pdf?property_id=${p.id}`), text: "Generar reporte" }),
+        el("button", { class: "action", type: "button", text: p.archived_at ? "Restaurar" : "Archivar", onclick: change(p.archived_at ? "restore" : "archive") }),
+        el("button", { class: "action", type: "button", text: "Borrar", onclick: change("delete") }),
+      ]),
+      el("h3", { class: "zone", text: single ? "Inquilino" : "Unidades" }),
+      ...p.units.map((u) => el("div", { class: "payment" }, [
+        el("span", { text: [single ? null : u.name, u.tenant_name, u.rent_amount ? money(u.rent_amount) : null].filter(Boolean).join(" · ") }),
+        el("span", { class: `tag ${u.status.state}`, text: [u.status.label, u.status.detail].filter(Boolean).join(" · ") }),
+        u.lease_id ? el("button", { class: "action", type: "button", text: "Abrir", onclick: () => open(u.tenant_phone, u.tenant_name) }) : null,
+      ])),
+      p.archived_at || (single && !vacant.length) ? null : el("details", {}, [
+        el("summary", { text: "Agregar inquilino" }),
+        ownerForm("Agregar inquilino", [
+          single ? null : ["Unidad", el("select", { name: "unit_id" }, [
+            ...vacant.map((u) => el("option", { value: u.unit_id, text: u.name })), el("option", { value: "", text: "Nueva" })])],
+          single ? null : ["Unidad nueva", input("new_unit_code", "text")],
+          ["Nombre", input("full_name", "text", { required: "" })],
+          ["Teléfono", input("phone", "text", { required: "" })],
+          ["Renta", input("rent_amount", "number", { required: "", min: "1", step: "0.01" })],
+          ["Día de pago", input("due_day", "number", { required: "", min: "1", max: "31", value: "1" })],
+          ["Inicio del contrato", input("start_date", "date", { required: "", value: today })],
+          ["Fin del contrato", input("end_date", "date")],
+          ["¿Este mes ya está pagado?", check("current_month_paid")],
+          ["Fecha de ese pago (si la sabes)", input("paid_on", "date", { max: today })],
+          ["¿Te debe algo de antes?", input("previous", "number", { min: "0.01", step: "0.01" })],
+          ["¿El contrato incluye mora?", check("late_fee_agreed")],
+          ["Aceptó recibir avisos", check("consent_confirmed")],
+        ].filter(Boolean), (d) => act(async () => {
+          await post(`/properties/${p.id}/tenants`, {
+            unit_id: d.new_unit_code ? null : d.unit_id || null, new_unit_code: d.new_unit_code || null,
+            tenant: { full_name: d.full_name, phone: d.phone },
+            rent_amount: d.rent_amount, due_day: Number(d.due_day),
+            start_date: d.start_date, end_date: d.end_date || null,
+            current_month_paid: Boolean(d.current_month_paid),
+            current_month_payment: d.paid_on ? { paid_on: d.paid_on, method: "transfer" } : null,
+            previous_balance: d.previous ? { amount: d.previous } : null,
+            late_fee_agreed: Boolean(d.late_fee_agreed), consent_confirmed: Boolean(d.consent_confirmed),
+          });
+          loadContacts();
+        })),
+      ]),
+      el("h3", { class: "zone", text: "Inquilinos anteriores" }),
+      p.former_debt ? el("p", { text: p.former_debt.text }) : null,
+      p.former_tenants.length ? null : el("p", { text: "Ninguno." }),
+      ...p.former_tenants.map((f) => el("div", { class: "notice" }, [
+        el("div", {}, [el("strong", { text: single ? f.tenant_name : `${f.tenant_name} · ${f.unit_name}` })]),
+        el("p", { text: `Salió el ${f.moved_out_on}. ${Number(f.owed) ? `Debe ${money(f.owed)}.` : Number(f.credit_in_favour) ? `Tiene ${money(f.credit_in_favour)} a favor.` : "No debe nada."}` }),
+        Number(f.owed) ? payForm(f.lease_id, f.owed, today) : null,
+        adjustForm(f.lease_id, Number(f.owed) || Number(f.credit_in_favour) || ""),
+        ...payments[f.lease_id].map(renderPayment),
+      ])),
+    ].filter(Boolean));
+  }
+
   async function refresh() {
+    if (currentProperty) return;
     if (!current) return;
     try {
       const data = await call(`/chats/${encodeURIComponent(current)}?viewing=${document.hidden ? 0 : 1}`);
@@ -513,9 +711,11 @@
       : "Elige un inquilino para ver el aviso que está listo.";
     lastLeases = "";
     loadContacts();
+    loadProperties();
   }).catch((e) => showError(e.message));
   setInterval(refresh, 1500);
   setInterval(loadContacts, 10000);
+  setInterval(loadProperties, 10000);
 })();
 </script>
 </body>

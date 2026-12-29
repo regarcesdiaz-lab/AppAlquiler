@@ -260,6 +260,7 @@ class AssistedPhrases(_Strict):
 
     debt: str
     debt_partial: str
+    debt_other: str
     account_own: str
     account_other: str
     savings: str
@@ -272,6 +273,7 @@ class AssistedPhrases(_Strict):
         expected = {
             "debt": debt,
             "debt_partial": debt,
+            "debt_other": debt,
             "account_own": account,
             "account_other": account,
             "greeting": {"nombre", "apartamento"},

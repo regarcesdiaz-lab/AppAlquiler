@@ -2,6 +2,7 @@
 
 import datetime as dt
 from decimal import Decimal
+from functools import partial
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.timezone import utc_now
 from app.domain.rule_templates import RuleTemplate
-from app.models import ConsentRecord, InboxItem, Issue, Message, PaymentPromise
+from app.models import ConsentRecord, InboxItem, Issue, Message, PaymentPromise, Unit
 from app.models.enums import (
     ConsentMethod,
     InboxItemType,
@@ -17,6 +18,7 @@ from app.models.enums import (
     MessageChannel,
     MessageDirection,
     MessageStatus,
+    PaymentMethod,
     PaymentSource,
     PaymentStatus,
     PromiseCreator,
@@ -335,12 +337,59 @@ def test_inbox_item_points_at_most_at_one_entity(db_session: Session) -> None:
     )
 
 
-def test_unit_codes_are_unique_per_building_including_standalone_units(
-    db_session: Session,
-) -> None:
+def test_unit_codes_are_unique_per_property(db_session: Session) -> None:
     org = make_org(db_session)
-    make_unit(db_session, org, code="1A")
-    assert_rejected(db_session, lambda: make_unit(db_session, org, code="1A"))
+    building_id = make_unit(db_session, org, code="1A").building_id
+    make_unit(db_session, org, code="1A")  # in another property
+    assert_rejected(
+        db_session, lambda: make_unit(db_session, org, code="1A", building_id=building_id)
+    )
+
+
+def test_every_unit_belongs_to_a_property(db_session: Session) -> None:
+    org = make_org(db_session)
+    assert_rejected(db_session, lambda: add(db_session, Unit(organization_id=org.id, code="1A")))
+
+
+# -- properties and unlinking (phase 4E) -------------------------------------------------------
+
+
+def test_only_a_payment_from_before_the_app_has_no_date(db_session: Session) -> None:
+    lease = make_lease(db_session, make_org(db_session))
+    before = {"source": PaymentSource.BEFORE_APP, "paid_on": None, "method": None}
+    assert make_payment(db_session, lease, **before).id
+    for wrong in (
+        {**before, "source": PaymentSource.OWNER_RECORDED},
+        {**before, "method": PaymentMethod.CASH},
+        {**before, "paid_on": dt.date(2026, 11, 1)},
+    ):
+        assert_rejected(db_session, partial(make_payment, db_session, lease, **wrong))
+
+
+def test_an_owner_movement_always_has_its_reason(db_session: Session) -> None:
+    org = make_org(db_session)
+    lease, user = make_lease(db_session, org), make_user(db_session, org)
+    adjustment = partial(
+        make_charge, db_session, lease, type=LedgerEntryType.ADJUSTMENT, amount=Decimal("-5")
+    )
+    assert adjustment(created_by_user_id=user.id, reason="Se fue sin pagar").id
+    assert_rejected(db_session, partial(adjustment, created_by_user_id=user.id))
+    assert_rejected(db_session, partial(adjustment, reason="Sin autor"))
+
+
+def test_a_charge_is_cancelled_only_once(db_session: Session) -> None:
+    lease = make_lease(db_session, make_org(db_session))
+    charge = make_charge(db_session, lease)
+    cancel = partial(
+        make_charge,
+        db_session,
+        lease,
+        type=LedgerEntryType.ADJUSTMENT,
+        amount=-charge.amount,
+        applies_to_entry_id=charge.id,
+    )
+    assert cancel().id
+    assert_rejected(db_session, cancel)
 
 
 # -- collection rules (phase 2) ----------------------------------------------------------------

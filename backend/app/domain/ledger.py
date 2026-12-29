@@ -6,14 +6,18 @@ to cents; floats are rejected.
 Rules
 -----
 * **Rent charges.** One charge per calendar month ("YYYY-MM") of the lease, due on the lease's
-  ``due_day`` (clamped to the last day of short months, see ``periods.due_date``). The first
-  period is the month the lease starts; if its due day falls before the start date, that first
-  charge is due on the start date. Periods after the lease's end date are not charged. There is
-  no proration in v1: every charge is the full monthly rent.
+  ``due_day`` (clamped to the last day of short months, see ``periods.due_date``). The app
+  charges from ``billed_from``, the month the tenant was added, never backwards: what they owed
+  from before is one "Balance anterior". If the due day of the lease's first month falls before
+  the start date, that charge is due on the start date. A contract past its end date is still
+  charged: the tenant still lives there until the owner unlinks them. There is no proration in
+  v1: every charge is the full monthly rent.
 * **FIFO.** Credits (payments and negative adjustments) pay the oldest debit first, ordered by
   due date, then rent before late fee on the same date, then the debit's key. Credits are
   applied in date order, so each debit knows the date it was fully settled. Whatever is left
   after every debit is paid is a credit balance in the tenant's favour (excedente).
+* **Credits for one debit.** A few credits say which debit they are for ("este mes ya está
+  pagado"). They go first and to that debit; what is left of them follows the FIFO.
 * **Late fees.** Only when the lease says so (``late_fee_agreed``) and the rule set has one.
   The fee starts the day after the grace period ends (``due + grace_days + 1``) and stops on
   the day the charge is fully paid (that day still counts). "once" posts the whole fee; "daily"
@@ -77,15 +81,19 @@ def rent_charges_through(
     rent_amount: Decimal,
     due_day: int,
     lease_start: dt.date,
-    lease_end: dt.date | None,
+    billed_from: str,
     through: dt.date,
 ) -> list[RentCharge]:
-    """Every rent charge from the lease's first month to the month of ``through`` (inclusive)."""
+    """Every rent charge from ``billed_from`` to the month of ``through`` (inclusive).
+
+    ``through`` is today or, when unlinking, the day the tenant moved out. Nothing is charged
+    before the lease starts, not even on the first days of its own month.
+    """
+    if through < lease_start:
+        return []
     last = period_of(through)
-    if lease_end is not None:
-        last = min(last, period_of(lease_end))
     charges: list[RentCharge] = []
-    period = period_of(lease_start)
+    period = max(billed_from, period_of(lease_start))
     while period <= last:
         charges.append(rent_charge(period, rent_amount, due_day, lease_start))
         period = add_months(period, 1)
@@ -126,6 +134,8 @@ class Credit:
     key: str
     on: dt.date
     amount: Decimal
+    # The debit it is for. Without it, or if that debit is gone, the oldest debt goes first.
+    debit_key: str | None = None
 
     def __post_init__(self) -> None:
         if self.amount <= 0:
@@ -179,26 +189,40 @@ def fifo_order(debits: Iterable[Debit]) -> list[Debit]:
 
 
 def allocate(debits: Iterable[Debit], credits: Iterable[Credit]) -> Allocation:
-    """Apply credits to debits, oldest debit first (FIFO)."""
+    """Apply credits to debits: those meant for one debit first, then oldest debit first."""
     ordered = fifo_order(debits)
+    by_key = {d.key: d for d in ordered}
     paid = {d.key: ZERO for d in ordered}
-    settled_on: dict[str, dt.date] = {}
+    last_credit: dict[str, dt.date] = {}
     applications: list[Application] = []
+
+    def apply(credit: Credit, debit: Debit, available: Decimal) -> Decimal:
+        take = min(available, debit.amount - paid[debit.key])
+        if take <= 0:
+            return available
+        paid[debit.key] += take
+        last_credit[debit.key] = max(credit.on, last_credit.get(debit.key, credit.on))
+        applications.append(Application(credit.key, debit.key, take))
+        return available - take
+
+    in_order = sorted(credits, key=lambda c: (c.on, c.key))
+    remaining = {c.key: money(c.amount) for c in in_order}
+    for credit in in_order:
+        if credit.debit_key is not None and credit.debit_key in by_key:
+            target = by_key[credit.debit_key]
+            remaining[credit.key] = apply(credit, target, remaining[credit.key])
     index = 0
-    leftover = ZERO
-    for credit in sorted(credits, key=lambda c: (c.on, c.key)):
-        remaining = money(credit.amount)
-        while remaining > 0 and index < len(ordered):
+    for credit in in_order:
+        while remaining[credit.key] > 0 and index < len(ordered):
             debit = ordered[index]
-            take = min(remaining, debit.amount - paid[debit.key])
-            paid[debit.key] += take
-            remaining -= take
-            applications.append(Application(credit.key, debit.key, take))
+            remaining[credit.key] = apply(credit, debit, remaining[credit.key])
             if paid[debit.key] == debit.amount:
-                settled_on[debit.key] = credit.on
                 index += 1
-        leftover += remaining
-    statuses = [DebitStatus(d, paid[d.key], settled_on.get(d.key)) for d in ordered]
+    statuses = [
+        DebitStatus(d, paid[d.key], last_credit.get(d.key) if paid[d.key] == d.amount else None)
+        for d in ordered
+    ]
+    leftover = sum(remaining.values(), ZERO)
     return Allocation(debits=statuses, applications=applications, unapplied_credit=leftover)
 
 

@@ -66,6 +66,7 @@ from app.domain.messaging_rules import (
     next_contact_time,
     validate_send,
 )
+from app.domain.property_types import full_unit_name, unit_name
 from app.jobs.runner import job, schedule
 from app.models import (
     AssistantProfile,
@@ -107,7 +108,6 @@ WEEK = dt.timedelta(days=7)
 # A job that wakes up a little early still sends; a much earlier one waits for its time.
 EARLY_TOLERANCE = dt.timedelta(minutes=1)
 PAYLOAD_PREFIX = "v1"
-APARTMENT_PREFIXES = ("apto", "apt", "apartamento", "casa", "local", "estudio", "ph")
 DEFAULT_ASSISTANT_NAME = "Asistente"
 # Reminders are only good for the day; a welcome or a receipt can wait for the owner a while.
 NOTICE_LIFE = dt.timedelta(days=7)
@@ -175,13 +175,14 @@ def first_name(full_name: str) -> str:
     return parts[0] if parts else full_name
 
 
-def unit_label(unit: Unit) -> str:
-    code = unit.code.strip()
-    return code if code.lower().startswith(APARTMENT_PREFIXES) else f"Apto {code}"
+def unit_label(unit: Unit, building: Building) -> str:
+    """ "Apto 302" or "Casa 5"; the property's name when it is a single house."""
+    return unit_name(building.type, building.name, unit.code)
 
 
-def apartment_label(unit: Unit, building: Building | None) -> str:
-    return f"{unit_label(unit)}, {building.name}" if building else unit_label(unit)
+def apartment_label(unit: Unit, building: Building) -> str:
+    """ "Apto 302, Torre Mirador"."""
+    return full_unit_name(building.type, building.name, unit.code)
 
 
 def button_payload(action: str, lease_id: uuid.UUID | str | None) -> str:
@@ -249,12 +250,13 @@ def lease_params(db: Session, to: Recipient) -> dict[str, str]:
     assert to.lease is not None
     unit = db.get(Unit, to.lease.unit_id)
     assert unit is not None
-    building = db.get(Building, unit.building_id) if unit.building_id else None
+    building = db.get(Building, unit.building_id)
+    assert building is not None
     return {
         "nombre": to.first_name,
         "asistente": to.assistant_name,
         "propietario": to.org.name,
-        "unidad": unit_label(unit),
+        "unidad": unit_label(unit, building),
         "apartamento": apartment_label(unit, building),
     }
 

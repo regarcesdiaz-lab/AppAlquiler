@@ -3,7 +3,8 @@
 Runs with RQ's scheduler so messages scheduled for the next contact window (``enqueue_at``) go
 out on time. On start it re-queues queued messages that are already due, in case their job was
 lost (Redis flushed, worker down): sending is idempotent, a message leaves ``queued`` once. The
-same for assisted notices that expired and receipts that waited too long for a review.
+same for assisted notices that expired and receipts that waited too long for a review. The daily
+job also runs on start: it posts any rent charge missed while the worker was down.
 """
 
 import logging
@@ -15,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.db import SessionLocal
 from app.core.timezone import utc_now
 from app.domain.escalation import URGENT
+from app.jobs.daily import run_daily
 from app.jobs.queue import get_queue, get_redis
 from app.jobs.runner import RETRY, run_job
 from app.models import InboxItem, Message
@@ -77,6 +79,7 @@ def main() -> None:
     connection = get_redis()
     requeue_due_messages()
     requeue_due_checks()
+    get_queue(connection=connection).enqueue(run_daily, retry=RETRY)
     Worker([get_queue(connection=connection)], connection=connection).work(with_scheduler=True)
 
 

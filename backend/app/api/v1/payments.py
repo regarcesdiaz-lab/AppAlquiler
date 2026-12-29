@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import Select, select, tuple_
+from sqlalchemy import ColumnElement, Date, Select, cast, func, select, tuple_
 
 from app.api.deps import (
     AUTOMATION_ONLY,
@@ -22,10 +22,13 @@ from app.api.deps import (
 )
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict
 from app.core.timezone import business_zone, local_today
+from app.domain.formatting import format_dop
+from app.domain.property_types import unit_name
 from app.models import Building, Lease, Organization, Payment, Tenant, Unit
 from app.models.enums import PaymentMethod, PaymentSource, PaymentStatus
 from app.services import payments as payment_service
 from app.services.exports import XLSX_MEDIA_TYPE, PaymentRow, payments_workbook
+from app.services.messaging import first_name
 
 router = APIRouter(prefix="/payments", tags=["payments"], responses=COMMON_RESPONSES)
 EXPORT_MAX_ROWS = 10_000
@@ -66,9 +69,11 @@ class PaymentOut(BaseModel):
     lease_id: uuid.UUID
     tenant_name: str
     unit_code: str
-    building_name: str | None
+    unit_name: str
+    building_name: str
     amount: Decimal
-    paid_on: dt.date
+    # None: "Pagado antes de usar la app" (source before_app).
+    paid_on: dt.date | None
     status: PaymentStatus
     source: PaymentSource
     method: PaymentMethod | None
@@ -87,14 +92,17 @@ class PaymentPage(BaseModel):
     next_cursor: str | None
 
 
-def _query(org_id: uuid.UUID, filters: PaymentFilters) -> Select:
+def _query(org: Organization, filters: PaymentFilters) -> tuple[Select, ColumnElement[dt.date]]:
+    """The payments and the day that orders them: without a date, the day they were recorded."""
+    recorded_on = cast(func.timezone(org.timezone, Payment.created_at), Date)
+    day = func.coalesce(Payment.paid_on, recorded_on)
     stmt = (
-        select(Payment, Tenant.full_name, Unit.code, Building.name)
+        select(Payment, Tenant.full_name, Unit.code, Building, day)
         .join(Lease, Lease.id == Payment.lease_id)
         .join(Tenant, Tenant.id == Lease.tenant_id)
         .join(Unit, Unit.id == Lease.unit_id)
-        .outerjoin(Building, Building.id == Unit.building_id)
-        .where(Payment.organization_id == org_id)
+        .join(Building, Building.id == Unit.building_id)
+        .where(Payment.organization_id == org.id)
     )
     if filters.status is not None:
         stmt = stmt.where(Payment.status == filters.status)
@@ -108,7 +116,7 @@ def _query(org_id: uuid.UUID, filters: PaymentFilters) -> Select:
         stmt = stmt.where(Unit.building_id == filters.building_id)
     if filters.lease_id is not None:
         stmt = stmt.where(Payment.lease_id == filters.lease_id)
-    return stmt.order_by(Payment.paid_on.desc(), Payment.id.desc())
+    return stmt.order_by(day.desc(), Payment.id.desc()), day
 
 
 @router.get("", response_model=PaymentPage, operation_id="listPayments")
@@ -119,14 +127,16 @@ def list_payments(
     cursor: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> PaymentPage:
-    stmt = _query(auth.org_id, filters)
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
+    stmt, day = _query(org, filters)
     if cursor:
         paid_on, payment_id = decode_cursor(cursor, 2)
         try:
             key = (dt.date.fromisoformat(paid_on), uuid.UUID(payment_id))
         except ValueError:
             raise api_error(422, "invalid_cursor", "Cursor inválido.") from None
-        stmt = stmt.where(tuple_(Payment.paid_on, Payment.id) < key)
+        stmt = stmt.where(tuple_(day, Payment.id) < key)
     rows = db.execute(stmt.limit(limit + 1)).all()
     page = rows[:limit]
     items = [
@@ -135,7 +145,8 @@ def list_payments(
             lease_id=p.lease_id,
             tenant_name=tenant_name,
             unit_code=unit_code,
-            building_name=building_name,
+            unit_name=unit_name(building.type, building.name, unit_code),
+            building_name=building.name,
             amount=p.amount,
             paid_on=p.paid_on,
             status=p.status,
@@ -150,9 +161,9 @@ def list_payments(
             created_at=p.created_at,
             has_receipt_file=p.file_key is not None,
         )
-        for p, tenant_name, unit_code, building_name in page
+        for p, tenant_name, unit_code, building, _ in page
     ]
-    next_cursor = encode_cursor(page[-1][0].paid_on, page[-1][0].id) if len(rows) > limit else None
+    next_cursor = encode_cursor(page[-1][4], page[-1][0].id) if len(rows) > limit else None
     return PaymentPage(items=items, next_cursor=next_cursor)
 
 
@@ -165,14 +176,15 @@ def list_payments(
 def export_payments(auth: CurrentAuth, db: DbSession, filters: Filters) -> Response:
     org = db.get(Organization, auth.org_id)
     assert org is not None
-    rows = db.execute(_query(auth.org_id, filters).limit(EXPORT_MAX_ROWS)).all()
+    stmt, _ = _query(org, filters)
+    rows = db.execute(stmt.limit(EXPORT_MAX_ROWS)).all()
     content = payments_workbook(
         (
             PaymentRow(
                 paid_on=p.paid_on,
                 tenant_name=tenant_name,
-                building_name=building_name,
-                unit_code=unit_code,
+                building_name=building.name,
+                unit_code=unit_name(building.type, building.name, unit_code),
                 amount=p.amount,
                 status=p.status,
                 method=p.method,
@@ -181,7 +193,7 @@ def export_payments(auth: CurrentAuth, db: DbSession, filters: Filters) -> Respo
                 reference=p.reference,
                 confirmed_at=p.confirmed_at,
             )
-            for p, tenant_name, unit_code, building_name in rows
+            for p, tenant_name, unit_code, building, _ in rows
         ),
         business_zone(org.timezone),
     )
@@ -200,6 +212,8 @@ class PaymentActionOut(BaseModel):
 
 class VoidIn(BaseModel):
     reason: str = Field(max_length=300)
+    # "Anular de todas formas", after a 409 lease_ended_debt.
+    confirm: bool = False
 
     @field_validator("reason")
     @classmethod
@@ -223,7 +237,11 @@ class PaymentVoidedOut(PaymentActionOut):
 def void_payment(
     payment_id: uuid.UUID, data: VoidIn, auth: CurrentAuth, db: DbSession
 ) -> PaymentVoidedOut:
-    """The payment stays in the history as "Anulado"; a contrary movement cancels it."""
+    """The payment stays in the history as "Anulado"; a contrary movement cancels it.
+
+    On a contract that ended it may leave a debt: 409 ``lease_ended_debt`` with the amount, and
+    ``confirm`` to go on. The contract stays ended.
+    """
     payment = get_owned(db, Payment, payment_id, auth.org_id, for_update=True)
     if payment.status == PaymentStatus.VOIDED:
         raise conflict("payment_already_voided", "Este pago ya está anulado.")
@@ -232,7 +250,20 @@ def void_payment(
     lease = get_owned(db, Lease, payment.lease_id, auth.org_id, for_update=True)
     org = db.get(Organization, auth.org_id)
     assert org is not None
-    payment_service.void_payment(db, payment, lease, org, data.reason, auth.user.id)
+    try:
+        payment_service.void_payment(
+            db, payment, lease, org, data.reason, auth.user.id, confirm=data.confirm
+        )
+    except payment_service.LeaseEndedDebtError as debt:
+        tenant = db.get(Tenant, lease.tenant_id)
+        assert tenant is not None
+        name = first_name(tenant.full_name)
+        raise conflict(
+            "lease_ended_debt",
+            f"{name} ya no es tu inquilino. Si anulas este pago, quedará debiendo "
+            f"{format_dop(debt.amount)}.",
+            amount=str(debt.amount),
+        ) from None
     db.commit()
     assert payment.voided_at is not None and payment.void_reason is not None
     return PaymentVoidedOut(

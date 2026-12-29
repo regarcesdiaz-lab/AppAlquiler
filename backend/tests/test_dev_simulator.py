@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.main import create_app
 from app.models import Message, User, WhatsAppInboundEvent
 from app.models.enums import MessageDirection, MessageStatus, PaymentStatus
-from tests.api_utils import make_owner, make_portfolio
+from tests.api_utils import make_owner, make_portfolio, tenant_payload
 from tests.whatsapp_utils import EXE_BYTES, JPEG_BYTES
 
 SD = ZoneInfo("America/Santo_Domingo")
@@ -286,7 +286,8 @@ def test_the_owner_side_of_the_page(client: TestClient, db_session: Session, ten
     paid = client.post(f"{path}/payments", json=data, headers=key)
     assert paid.status_code == 200 and paid.json()["status"] == "confirmed", paid.text
     (shown, *_) = chat(client)["leases"][0]["payments"]
-    assert (shown["amount"], shown["method"], shown["voided"]) == ("1000.00", "cash", False)
+    assert (shown["amount"], shown["text"]) == ("1000.00", "23 nov, Efectivo")
+    assert shown["voided"] is False
     voided = client.post(f"{API}/payments/{shown['id']}/void", json={"reason": "Prueba"})
     assert voided.status_code == 200, voided.text
     after = chat(client)["leases"][0]
@@ -299,3 +300,32 @@ def test_the_owner_side_of_the_page(client: TestClient, db_session: Session, ten
     assert agreed.status_code == 200, agreed.text
     after = chat(client)["leases"][0]
     assert after["status"] == "Pendiente · acordó pagar hoy" and after["notices"] == []
+
+
+def test_properties_and_unlinking_from_the_page(
+    client: TestClient, db_session: Session, tenant_chat
+) -> None:
+    (org,) = client.get(f"{API}/organizations").json()
+    assert org["month"]["expected"] == org["properties"][0]["expected"] == "25000.00"
+    path = f"{API}/leases/{tenant_chat.lease.id}"
+    out = {"moved_out_on": "2026-11-23"}
+    assert client.get(f"{path}/unlink", params=out).json()["owed"] == "25000.00"
+    refused = client.post(f"{path}/unlink", json=out)
+    assert refused.json()["detail"]["code"] == "balance_owed"
+    forgive = {"amount": "25000", "direction": "reduce", "reason": "Se fue sin pagar"}
+    key = {"Idempotency-Key": str(uuid.uuid4())}
+    assert client.post(f"{path}/adjustments", json=forgive, headers=key).status_code == 200
+    assert client.post(f"{path}/unlink", json=out).json()["is_active"] is False
+
+    page = client.get(f"{API}/properties/{tenant_chat.building.id}").json()
+    assert [f["tenant_name"] for f in page["property"]["former_tenants"]] == ["María Fernández"]
+    assert list(page["payments"]) == [str(tenant_chat.lease.id)]
+
+    house = {"name": "Casa Naco", "type": "single_house", "address": "Naco"}
+    made = client.post(f"{API}/organizations/{org['org_id']}/properties", json=house).json()
+    added = client.post(f"{API}/properties/{made['id']}/tenants", json=tenant_payload())
+    assert added.status_code == 200, added.text
+    archived = client.post(f"{API}/properties/{made['id']}/archive")
+    assert archived.json()["detail"]["code"] == "property_has_tenants"
+    report = client.get(f"{API}/organizations/{org['org_id']}/report.pdf")
+    assert report.content.startswith(b"%PDF")

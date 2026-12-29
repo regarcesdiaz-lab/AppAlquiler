@@ -1,6 +1,7 @@
 """The demo data loads on any date and shows each tenant state it promises."""
 
 import datetime as dt
+from collections import Counter
 from decimal import Decimal
 
 import pytest
@@ -9,9 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.demo import DemoAlreadySeededError, Scenario, seed_demo
 from app.domain.media import check_receipt_file
-from app.domain.periods import due_date
+from app.domain.periods import due_date, period_of
 from app.domain.rule_templates import PRESETS, RuleTemplate
 from app.domain.visible_status import VisibleState
+from app.jobs.runner import registered
 from app.models import (
     Building,
     Document,
@@ -35,6 +37,7 @@ from app.models.enums import (
     PaymentStatus,
     PromiseStatus,
 )
+from app.services.collections import load_month
 from app.services.lease_state import load_lease_state
 from app.services.storage import LocalStorage
 
@@ -78,18 +81,21 @@ def test_demo_has_the_promised_shape(db_session: Session, today: dt.date) -> Non
     result = seed_demo(db_session, today)
     org_id = result.organization_id
 
-    assert count(db_session, Building, org_id) == 2
-    assert count(db_session, Unit, org_id) == 7
-    assert count(db_session, Tenant, org_id) == 6
+    types = db_session.scalars(select(Building.type).where(Building.organization_id == org_id))
+    assert Counter(types) == {"apartments": 2, "houses": 1, "single_house": 1}
+    assert count(db_session, Unit, org_id) == 10
+    assert count(db_session, Tenant, org_id) == 9
     active = db_session.scalars(
         select(Lease).where(Lease.organization_id == org_id, Lease.is_active)
     ).all()
-    assert len(active) == 6
+    assert len(active) == 8
     assert result.vacant_unit_id not in {lease.unit_id for lease in active}
     assert sorted(result.leases.values()) == sorted(
         [
             Scenario.PAID,
             Scenario.PAID,
+            Scenario.PAID,
+            Scenario.PREVIOUS,
             Scenario.PARTIAL,
             Scenario.PROMISE,
             Scenario.UPCOMING,
@@ -134,6 +140,38 @@ def test_each_tenant_is_in_its_scenario(db_session: Session, today: dt.date) -> 
             assert owed > lease.rent_amount  # rent plus late fee
             assert promise is None and visible.state == VisibleState.OVERDUE
             assert unpaid_due_date(db_session, lease) + dt.timedelta(days=GRACE_DAYS) < today
+        elif scenario == Scenario.PREVIOUS:
+            assert owed == Decimal("6000.00") and lease.billed_from == period_of(today)
+            assert visible.state == VisibleState.OVERDUE
+
+
+@pytest.mark.parametrize("today", DATES, ids=str)
+def test_the_former_tenant_left_owing_nothing(db_session: Session, today: dt.date) -> None:
+    result = seed_demo(db_session, today)
+    former = db_session.get(Lease, result.former_lease_id)
+    assert former.is_active is False and former.unit_id == result.vacant_unit_id
+    assert former.end_date == today.replace(day=1) - dt.timedelta(days=1)
+    assert balance(db_session, former.id) == 0
+
+
+def test_the_daily_job_only_adds_what_is_missing(db_session: Session, freeze_time) -> None:
+    today = dt.date(2026, 12, 26)
+    freeze_time(dt.datetime.combine(today, dt.time(14), tzinfo=dt.UTC))
+    result = seed_demo(db_session, today)
+    before = count(db_session, LedgerEntry, result.organization_id)
+    registered("post_rent_charges")(db_session)
+    assert count(db_session, LedgerEntry, result.organization_id) == before
+
+
+def test_the_example_report_of_december(db_session: Session, freeze_time) -> None:
+    """The numbers the owner approved for the PDF."""
+    today = dt.date(2026, 12, 26)
+    freeze_time(dt.datetime.combine(today, dt.time(14), tzinfo=dt.UTC))
+    org = db_session.get(Organization, seed_demo(db_session, today).organization_id)
+    month = load_month(db_session, org)
+    shown = (month.rent.expected, month.rent.collected, month.rent.outstanding)
+    assert shown == (222_000, 119_000, 103_000) and month.rent.adjusted == 0
+    assert (month.received, month.other_debt) == (76_000, 7_500)
 
 
 def test_receipts_are_numbered_without_gaps(db_session: Session) -> None:
@@ -145,7 +183,9 @@ def test_receipts_are_numbered_without_gaps(db_session: Session) -> None:
     ).all()
     confirmed = db_session.scalar(
         select(func.count()).where(
-            Payment.organization_id == org.id, Payment.status == PaymentStatus.CONFIRMED
+            Payment.organization_id == org.id,
+            Payment.status == PaymentStatus.CONFIRMED,
+            Payment.source != PaymentSource.BEFORE_APP,
         )
     )
 
@@ -162,7 +202,10 @@ def test_nothing_in_the_demo_belongs_to_what_v1_turned_off(
     assert count(db_session, InboxItem, org_id) == 0
 
     payments = db_session.scalars(select(Payment).where(Payment.organization_id == org_id)).all()
-    assert {p.source for p in payments} == {PaymentSource.OWNER_RECORDED}
+    assert {p.source for p in payments} == {
+        PaymentSource.OWNER_RECORDED,
+        PaymentSource.BEFORE_APP,
+    }
     assert {p.method for p in payments} >= {PaymentMethod.TRANSFER, PaymentMethod.CASH}
     (voided,) = [p for p in payments if p.status == PaymentStatus.VOIDED]
     assert voided.void_reason and len(payments) > 1
@@ -175,7 +218,7 @@ def test_nothing_in_the_demo_belongs_to_what_v1_turned_off(
         assert "Lucía" not in message.body and "Banco Popular" in message.body
 
     files = db_session.scalars(select(Document).where(Document.organization_id == org_id)).all()
-    assert len(files) == 7 and len([f for f in files if f.payment_id]) == 1
+    assert len(files) == 10 and len([f for f in files if f.payment_id]) == 1
     for file in files:
         assert check_receipt_file(storage.read(file.file_key), file.content_type).accepted
 

@@ -10,11 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import hash_token
+from app.core.timezone import local_today
 from app.models import PortalLink, TimelineEvent
 from app.models.enums import NoticeChannel
 from app.services import portal
 from app.services.messaging import send_welcome
-from tests.api_utils import Owner, Portfolio, make_owner, make_portfolio, ok
+from tests.api_utils import Owner, Portfolio, adjust, make_owner, make_portfolio, ok
 
 pytestmark = pytest.mark.usefixtures("full_automation")
 
@@ -104,8 +105,9 @@ def test_the_link_dies_with_the_lease(
 ) -> None:
     path = f"/v1/leases/{portfolio.lease.id}/portal-link"
     token = token_of(ok(client, "GET", path, owner.headers).json()["url"])
-    end = {"end_date": portfolio.lease.start_date.isoformat()}
-    ok(client, "POST", f"/v1/leases/{portfolio.lease.id}/end", owner.headers, json=end)
+    assert adjust(client, owner, portfolio.lease.id, "25000", "Se fue sin pagar").status_code == 201
+    out = {"moved_out_on": local_today().isoformat()}
+    ok(client, "POST", f"/v1/leases/{portfolio.lease.id}/unlink", owner.headers, json=out)
     assert not opens(client, token)
     link = db_session.scalar(select(PortalLink).where(PortalLink.lease_id == portfolio.lease.id))
     assert link.revoked_at is not None

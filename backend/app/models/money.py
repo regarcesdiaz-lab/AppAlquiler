@@ -59,7 +59,18 @@ class LedgerEntry(OrgScopedMixin, AppendOnlyMixin, CreatedAtMixin, Base):
     __table_args__ = org_table_args(
         scoped_fk("lease_id", "leases"),
         scoped_fk("payment_id", "payments"),
+        scoped_fk("applies_to_entry_id", "ledger_entries"),
+        scoped_fk("created_by_user_id", "users"),
+        # A double tap on "Ajustar balance" sends the same key.
+        UniqueConstraint("organization_id", "idempotency_key"),
         CheckConstraint(PERIOD_CHECK, name="period_format"),
+        CheckConstraint(
+            "num_nonnulls(created_by_user_id, reason) IN (0, 2)", name="owner_entry_has_reason"
+        ),
+        CheckConstraint(
+            "applies_to_entry_id IS NULL OR (type IN ('payment', 'adjustment') AND amount < 0)",
+            name="only_credits_apply_to_an_entry",
+        ),
         CheckConstraint(
             "(type IN ('charge', 'late_fee') AND amount > 0)"
             " OR (type = 'payment' AND amount < 0 AND payment_id IS NOT NULL)"
@@ -91,6 +102,13 @@ class LedgerEntry(OrgScopedMixin, AppendOnlyMixin, CreatedAtMixin, Base):
             unique=True,
             postgresql_where=text("type = 'adjustment' AND payment_id IS NOT NULL"),
         ),
+        # A charge is cancelled at most once.
+        Index(
+            "uq_ledger_entries_cancelled_once",
+            "applies_to_entry_id",
+            unique=True,
+            postgresql_where=text("type = 'adjustment' AND applies_to_entry_id IS NOT NULL"),
+        ),
         # Home screen: collected vs expected for the month.
         Index("ix_ledger_entries_org_period_type", "organization_id", "period", "type"),
         Index("ix_ledger_entries_lease_period", "lease_id", "period"),
@@ -102,6 +120,15 @@ class LedgerEntry(OrgScopedMixin, AppendOnlyMixin, CreatedAtMixin, Base):
     amount: Mapped[Decimal]
     period: Mapped[str] = mapped_column(String(7))
     reference: Mapped[str | None] = mapped_column(String(200))
+    # When a debt that isn't a rent charge falls due ("Balance anterior"). Rent charges and late
+    # fees take theirs from the period and the lease.
+    due_on: Mapped[dt.date | None]
+    # The debt this credit is for. Without it, credits cover the oldest debt first.
+    applies_to_entry_id: Mapped[uuid.UUID | None]
+    # Entries written by the owner by hand ("Ajustar balance", "Balance anterior").
+    reason: Mapped[str | None] = mapped_column(String(300))
+    created_by_user_id: Mapped[uuid.UUID | None]
+    idempotency_key: Mapped[uuid.UUID | None]
 
 
 class Payment(OrgScopedMixin, TimestampMixin, Base):
@@ -138,6 +165,11 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
         CheckConstraint(
             "source <> 'owner_recorded' OR method IS NOT NULL", name="owner_recorded_has_method"
         ),
+        CheckConstraint(
+            "(source = 'before_app') = (paid_on IS NULL)"
+            " AND (source <> 'before_app' OR method IS NULL)",
+            name="only_before_app_has_no_date",
+        ),
         # Home screen: payments waiting for the owner's confirmation.
         Index(
             "ix_payments_org_reported",
@@ -152,7 +184,8 @@ class Payment(OrgScopedMixin, TimestampMixin, Base):
     # The owner's account the money reached, when reconciliation could match it.
     destination_bank_account_id: Mapped[uuid.UUID | None]
     amount: Mapped[Decimal]
-    paid_on: Mapped[dt.date]
+    # NULL only for a month that was already paid when the tenant was added.
+    paid_on: Mapped[dt.date | None]
     # Bank the tenant paid from, as written on the receipt.
     bank: Mapped[str | None] = mapped_column(String(100))
     reference: Mapped[str | None] = mapped_column(String(100))

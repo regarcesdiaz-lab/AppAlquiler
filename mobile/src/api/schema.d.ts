@@ -395,41 +395,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/buildings": {
+    "/v1/properties": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Buildings */
-        get: operations["listBuildings"];
+        /**
+         * List Properties
+         * @description One row per property. An archived one still shows while a former tenant owes money;
+         *     ``archived=true`` shows all of them.
+         */
+        get: operations["listProperties"];
         put?: never;
-        /** Create Building */
-        post: operations["createBuilding"];
+        /**
+         * Create Property
+         * @description The property and its units, all or nothing. A single house gets its only one.
+         */
+        post: operations["createProperty"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/buildings/{building_id}": {
+    "/v1/properties/{property_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Building */
-        get: operations["getBuilding"];
+        /** Get Property */
+        get: operations["getProperty"];
         put?: never;
         post?: never;
-        /** Delete Building */
-        delete: operations["deleteBuilding"];
+        /**
+         * Delete Property
+         * @description Only one that never had a tenant. With history it is archived instead.
+         */
+        delete: operations["deleteProperty"];
         options?: never;
         head?: never;
-        /** Update Building */
-        patch: operations["updateBuilding"];
+        /** Update Property */
+        patch: operations["updateProperty"];
+        trace?: never;
+    };
+    "/v1/properties/{property_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive Property */
+        post: operations["archiveProperty"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/properties/{property_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Property */
+        post: operations["restoreProperty"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/properties/{property_id}/tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tenant
+         * @description "Agregar inquilino": the person, the contract and, if it is new, the unit. All or
+         *     nothing.
+         */
+        post: operations["addTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/units": {
@@ -559,23 +624,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/leases/{lease_id}/end": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** End Lease */
-        post: operations["endLease"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/leases/{lease_id}/reminders": {
         parameters: {
             query?: never;
@@ -668,6 +716,50 @@ export interface paths {
          *     form, sent again when the same tap is retried.
          */
         post: operations["recordPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust Balance
+         * @description Works on contracts that ended too: it is how a former tenant's debt is closed.
+         */
+        post: operations["adjustBalance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/leases/{lease_id}/unlink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Unlink
+         * @description What the owner sees before "Desvincular". It changes nothing.
+         */
+        get: operations["previewUnlink"];
+        put?: never;
+        /**
+         * Unlink Tenant
+         * @description The contract ends and the unit is vacant. Only with nothing owed; a 409 changes nothing.
+         */
+        post: operations["unlinkTenant"];
         delete?: never;
         options?: never;
         head?: never;
@@ -786,6 +878,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/collections/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Collections */
+        get: operations["getCollections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/collections/report.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Report
+         * @description All the properties, or only one.
+         */
+        get: operations["downloadCollectionsReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notices": {
         parameters: {
             query?: never;
@@ -886,6 +1015,9 @@ export interface paths {
         /**
          * Void Payment
          * @description The payment stays in the history as "Anulado"; a contrary movement cancels it.
+         *
+         *     On a contract that ended it may leave a debt: 409 ``lease_ended_debt`` with the amount, and
+         *     ``confirm`` to go on. The contract stays ended.
          */
         post: operations["voidPayment"];
         delete?: never;
@@ -1024,6 +1156,34 @@ export interface components {
          * @enum {string}
          */
         ActorType: "system" | "agent" | "owner" | "tenant";
+        /**
+         * AdjustmentIn
+         * @description "Se fue sin pagar", "Acordamos medio mes"... Positive amount; ``direction`` says if the
+         *     tenant owes less or more.
+         */
+        AdjustmentIn: {
+            /** Amount */
+            amount: number | string;
+            direction: components["schemas"]["Direction"];
+            /** Reason */
+            reason: string;
+        };
+        /** AdjustmentOut */
+        AdjustmentOut: {
+            /**
+             * Entry Id
+             * Format: uuid
+             */
+            entry_id: string;
+            /** Amount */
+            amount: string;
+            direction: components["schemas"]["Direction"];
+            /** Reason */
+            reason: string;
+            /** Balance */
+            balance: string;
+            lease_status: components["schemas"]["StatusOut"];
+        };
         /**
          * ApiWarning
          * @description Something the owner should review; never blocks the request.
@@ -1182,43 +1342,92 @@ export interface components {
             /** Payment Id */
             payment_id?: string | null;
         };
-        /** BuildingIn */
-        BuildingIn: {
-            /** Name */
-            name: string;
-            /** Address */
-            address?: string | null;
-        };
-        /** BuildingOut */
-        BuildingOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Name */
-            name: string;
-            /** Address */
-            address: string | null;
-            /**
-             * Unit Count
-             * @default 0
-             */
-            unit_count: number;
-        };
-        /** BuildingUpdate */
-        BuildingUpdate: {
-            /** Name */
-            name?: string | null;
-            /** Address */
-            address?: string | null;
-        };
         /**
          * ClientType
          * @description Which client signs in: the mobile app (bearer tokens) or the web panel (cookie).
          * @enum {string}
          */
         ClientType: "app" | "web";
+        /** CollectionPaymentOut */
+        CollectionPaymentOut: {
+            /**
+             * Payment Id
+             * Format: uuid
+             */
+            payment_id: string;
+            /** Amount */
+            amount: string;
+            /** Applied */
+            applied: string;
+            /** Text */
+            text: string;
+            status: components["schemas"]["PaymentStatus"];
+        };
+        /** CollectionPropertyOut */
+        CollectionPropertyOut: {
+            /** Expected */
+            expected: string;
+            /** Collected */
+            collected: string;
+            /** Adjusted */
+            adjusted: string;
+            /** Outstanding */
+            outstanding: string;
+            /** Received */
+            received: string;
+            /** Other Debt */
+            other_debt: string;
+            property: components["schemas"]["PropertyRef"];
+            /** Tenants */
+            tenants: components["schemas"]["CollectionTenantOut"][];
+            former_debt: components["schemas"]["FormerDebtOut"] | null;
+        };
+        /** CollectionTenantOut */
+        CollectionTenantOut: {
+            /** Expected */
+            expected: string;
+            /** Collected */
+            collected: string;
+            /** Adjusted */
+            adjusted: string;
+            /** Outstanding */
+            outstanding: string;
+            /** Received */
+            received: string;
+            /** Other Debt */
+            other_debt: string;
+            /**
+             * Lease Id
+             * Format: uuid
+             */
+            lease_id: string;
+            /** Tenant Name */
+            tenant_name: string;
+            /** Unit Name */
+            unit_name: string;
+            status: components["schemas"]["StatusOut"] | null;
+            /** Payments */
+            payments: components["schemas"]["CollectionPaymentOut"][];
+        };
+        /** CollectionsOut */
+        CollectionsOut: {
+            /** Expected */
+            expected: string;
+            /** Collected */
+            collected: string;
+            /** Adjusted */
+            adjusted: string;
+            /** Outstanding */
+            outstanding: string;
+            /** Received */
+            received: string;
+            /** Other Debt */
+            other_debt: string;
+            /** Month */
+            month: string;
+            /** Properties */
+            properties: components["schemas"]["CollectionPropertyOut"][];
+        };
         /**
          * ConsentMethod
          * @enum {string}
@@ -1282,6 +1491,11 @@ export interface components {
          */
         DevicePlatform: "ios" | "android";
         /**
+         * Direction
+         * @enum {string}
+         */
+        Direction: "reduce" | "increase";
+        /**
          * DocumentType
          * @enum {string}
          */
@@ -1296,6 +1510,59 @@ export interface components {
         /** ErrorResponse */
         ErrorResponse: {
             detail: components["schemas"]["ErrorDetail"];
+        };
+        /**
+         * ExitLineOut
+         * @description "Renta de diciembre".
+         */
+        ExitLineOut: {
+            /** Text */
+            text: string;
+            /** Amount */
+            amount: string;
+        };
+        /**
+         * FormerDebtOut
+         * @description Its own line on the screen: it never changes the state of the property or of a unit.
+         */
+        FormerDebtOut: {
+            /** Tenants */
+            tenants: number;
+            /** Amount */
+            amount: string;
+            /** Text */
+            text: string;
+        };
+        /** FormerTenantOut */
+        FormerTenantOut: {
+            /**
+             * Lease Id
+             * Format: uuid
+             */
+            lease_id: string;
+            /**
+             * Tenant Id
+             * Format: uuid
+             */
+            tenant_id: string;
+            /** Tenant Name */
+            tenant_name: string;
+            /** Unit Name */
+            unit_name: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Moved Out On
+             * Format: date
+             */
+            moved_out_on: string;
+            /** Owed */
+            owed: string;
+            /** Credit In Favour */
+            credit_in_favour: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1344,10 +1611,15 @@ export interface components {
             unit_id: string;
             /** Unit Code */
             unit_code: string;
-            /** Building Id */
-            building_id: string | null;
+            /** Unit Name */
+            unit_name: string;
+            /**
+             * Building Id
+             * Format: uuid
+             */
+            building_id: string;
             /** Building Name */
-            building_name: string | null;
+            building_name: string;
             /** Lease Id */
             lease_id: string | null;
             /** Tenant Id */
@@ -1364,8 +1636,8 @@ export interface components {
         };
         /** ImportCounts */
         ImportCounts: {
-            /** Buildings */
-            buildings: number;
+            /** Properties */
+            properties: number;
             /** Units */
             units: number;
             /** Tenants */
@@ -1445,14 +1717,6 @@ export interface components {
         LateFeeType: "none" | "fixed" | "percent";
         /** LeaseCreate */
         LeaseCreate: {
-            /**
-             * Unit Id
-             * Format: uuid
-             */
-            unit_id: string;
-            /** Tenant Id */
-            tenant_id?: string | null;
-            tenant?: components["schemas"]["TenantIn"] | null;
             /** Rent Amount */
             rent_amount: number | string;
             /** Due Day */
@@ -1473,17 +1737,31 @@ export interface components {
             end_date?: string | null;
             /** Rule Set Id */
             rule_set_id?: string | null;
+            /** Current Month Paid */
+            current_month_paid: boolean;
+            current_month_payment?: components["schemas"]["MonthPaymentIn"] | null;
+            previous_balance?: components["schemas"]["PreviousBalanceIn"] | null;
             /** Consent Confirmed */
             consent_confirmed: boolean;
             /** Consent Evidence */
             consent_evidence?: string | null;
+            /**
+             * Unit Id
+             * Format: uuid
+             */
+            unit_id: string;
+            /** Tenant Id */
+            tenant_id?: string | null;
+            tenant?: components["schemas"]["TenantIn"] | null;
         };
         /** LeaseDetail */
         LeaseDetail: {
             lease: components["schemas"]["LeaseOut"];
             tenant: components["schemas"]["TenantOut"];
             unit: components["schemas"]["UnitOut"];
-            building: components["schemas"]["BuildingOut"] | null;
+            /** Unit Name */
+            unit_name: string;
+            building: components["schemas"]["PropertyRef"];
             status: components["schemas"]["StatusOut"];
             balance: components["schemas"]["BalanceOut"];
             punctuality: components["schemas"]["PunctualityOut"];
@@ -1493,14 +1771,6 @@ export interface components {
             /** Next Due On */
             next_due_on: string | null;
             timeline: components["schemas"]["TimelinePage"];
-        };
-        /** LeaseEnd */
-        LeaseEnd: {
-            /**
-             * End Date
-             * Format: date
-             */
-            end_date: string;
         };
         /** LeaseOut */
         LeaseOut: {
@@ -1536,6 +1806,8 @@ export interface components {
             start_date: string;
             /** End Date */
             end_date: string | null;
+            /** Billed From */
+            billed_from: string;
             /** Is Active */
             is_active: boolean;
         };
@@ -1573,6 +1845,8 @@ export interface components {
             start_date: string;
             /** End Date */
             end_date: string | null;
+            /** Billed From */
+            billed_from: string;
             /** Is Active */
             is_active: boolean;
             status: components["schemas"]["StatusOut"] | null;
@@ -1582,10 +1856,15 @@ export interface components {
             tenant_phone: string;
             /** Unit Code */
             unit_code: string;
-            /** Building Id */
-            building_id: string | null;
+            /** Unit Name */
+            unit_name: string;
+            /**
+             * Building Id
+             * Format: uuid
+             */
+            building_id: string;
             /** Building Name */
-            building_name: string | null;
+            building_name: string;
         };
         /** LeaseUpdate */
         LeaseUpdate: {
@@ -1656,6 +1935,15 @@ export interface components {
         MessageOut: {
             /** Message */
             message: string;
+        };
+        /** MonthPaymentIn */
+        MonthPaymentIn: {
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            method: components["schemas"]["PaymentMethod"];
         };
         /**
          * NoticeChannel
@@ -1846,15 +2134,14 @@ export interface components {
             tenant_name: string;
             /** Unit Code */
             unit_code: string;
+            /** Unit Name */
+            unit_name: string;
             /** Building Name */
-            building_name: string | null;
+            building_name: string;
             /** Amount */
             amount: string;
-            /**
-             * Paid On
-             * Format: date
-             */
-            paid_on: string;
+            /** Paid On */
+            paid_on: string | null;
             status: components["schemas"]["PaymentStatus"];
             source: components["schemas"]["PaymentSource"];
             method: components["schemas"]["PaymentMethod"] | null;
@@ -1911,7 +2198,7 @@ export interface components {
          * PaymentSource
          * @enum {string}
          */
-        PaymentSource: "owner_recorded" | "whatsapp_receipt" | "card_link" | "owner_upload";
+        PaymentSource: "owner_recorded" | "before_app" | "whatsapp_receipt" | "card_link" | "owner_upload";
         /**
          * PaymentStatus
          * @enum {string}
@@ -2045,6 +2332,13 @@ export interface components {
              */
             paid_on: string;
         };
+        /** PreviousBalanceIn */
+        PreviousBalanceIn: {
+            /** Amount */
+            amount: number | string;
+            /** Due On */
+            due_on?: string | null;
+        };
         /** PromiseCreatedOut */
         PromiseCreatedOut: {
             promise: components["schemas"]["PromiseOut"];
@@ -2087,6 +2381,179 @@ export interface components {
             /** Note */
             note: string | null;
             created_by: components["schemas"]["PromiseCreator"];
+        };
+        /** PropertyDetailOut */
+        PropertyDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            type: components["schemas"]["PropertyType"];
+            /** Address */
+            address: string | null;
+            /** Type Name */
+            type_name: string;
+            /** Archived At */
+            archived_at: string | null;
+            /** Units Total */
+            units_total: number;
+            /** Units Occupied */
+            units_occupied: number;
+            status: components["schemas"]["PropertyStateOut"];
+            /** Expected */
+            expected: string;
+            /** Collected */
+            collected: string;
+            former_debt: components["schemas"]["FormerDebtOut"] | null;
+            /** Units */
+            units: components["schemas"]["PropertyUnitOut"][];
+            /** Former Tenants */
+            former_tenants: components["schemas"]["FormerTenantOut"][];
+        };
+        /** PropertyIn */
+        PropertyIn: {
+            /** Name */
+            name: string;
+            type: components["schemas"]["PropertyType"];
+            /** Address */
+            address: string;
+            /**
+             * Units
+             * @default []
+             */
+            units: string[];
+        };
+        /** PropertyOut */
+        PropertyOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            type: components["schemas"]["PropertyType"];
+            /** Address */
+            address: string | null;
+            /** Type Name */
+            type_name: string;
+            /** Archived At */
+            archived_at: string | null;
+            /** Units Total */
+            units_total: number;
+            /** Units Occupied */
+            units_occupied: number;
+            status: components["schemas"]["PropertyStateOut"];
+            /** Expected */
+            expected: string;
+            /** Collected */
+            collected: string;
+            former_debt: components["schemas"]["FormerDebtOut"] | null;
+        };
+        /** PropertyRef */
+        PropertyRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            type: components["schemas"]["PropertyType"];
+            /** Address */
+            address: string | null;
+        };
+        /**
+         * PropertyStateOut
+         * @description The most urgent of its units: "Vacío" only when all of them are.
+         */
+        PropertyStateOut: {
+            state: components["schemas"]["VisibleState"];
+            /** Label */
+            label: string;
+        };
+        /**
+         * PropertyTenantIn
+         * @description "Agregar inquilino" from a property.
+         */
+        PropertyTenantIn: {
+            /** Rent Amount */
+            rent_amount: number | string;
+            /** Due Day */
+            due_day: number;
+            /**
+             * Deposit Amount
+             * @default 0.00
+             */
+            deposit_amount: number | string;
+            /** Late Fee Agreed */
+            late_fee_agreed: boolean;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Rule Set Id */
+            rule_set_id?: string | null;
+            /** Current Month Paid */
+            current_month_paid: boolean;
+            current_month_payment?: components["schemas"]["MonthPaymentIn"] | null;
+            previous_balance?: components["schemas"]["PreviousBalanceIn"] | null;
+            /** Consent Confirmed */
+            consent_confirmed: boolean;
+            /** Consent Evidence */
+            consent_evidence?: string | null;
+            tenant: components["schemas"]["TenantIn"];
+            /** Unit Id */
+            unit_id?: string | null;
+            /** New Unit Code */
+            new_unit_code?: string | null;
+        };
+        /**
+         * PropertyType
+         * @enum {string}
+         */
+        PropertyType: "apartments" | "houses" | "single_house";
+        /** PropertyUnitOut */
+        PropertyUnitOut: {
+            /**
+             * Unit Id
+             * Format: uuid
+             */
+            unit_id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Lease Id */
+            lease_id: string | null;
+            /** Tenant Id */
+            tenant_id: string | null;
+            /** Tenant Name */
+            tenant_name: string | null;
+            /** Tenant Phone */
+            tenant_phone: string | null;
+            /** Rent Amount */
+            rent_amount: string | null;
+            /** Next Due On */
+            next_due_on: string | null;
+            status: components["schemas"]["StatusOut"];
+        };
+        /**
+         * PropertyUpdate
+         * @description What isn't sent (or is null) stays as it is.
+         */
+        PropertyUpdate: {
+            /** Name */
+            name?: string | null;
+            type?: components["schemas"]["PropertyType"] | null;
+            /** Address */
+            address?: string | null;
         };
         /** PunctualityMonth */
         PunctualityMonth: {
@@ -2412,8 +2879,11 @@ export interface components {
         };
         /** UnitIn */
         UnitIn: {
-            /** Building Id */
-            building_id?: string | null;
+            /**
+             * Building Id
+             * Format: uuid
+             */
+            building_id: string;
             /** Code */
             code: string;
             /** Address */
@@ -2426,8 +2896,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Building Id */
-            building_id: string | null;
+            /**
+             * Building Id
+             * Format: uuid
+             */
+            building_id: string;
             /** Code */
             code: string;
             /** Address */
@@ -2443,6 +2916,60 @@ export interface components {
             code?: string | null;
             /** Address */
             address?: string | null;
+        };
+        /** UnlinkIn */
+        UnlinkIn: {
+            /**
+             * Moved Out On
+             * Format: date
+             */
+            moved_out_on: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
+        /** UnlinkPreviewOut */
+        UnlinkPreviewOut: {
+            /**
+             * Moved Out On
+             * Format: date
+             */
+            moved_out_on: string;
+            /** Exit Month */
+            exit_month: string | null;
+            /** Exit Rent */
+            exit_rent: string | null;
+            /** Pending */
+            pending: components["schemas"]["ExitLineOut"][];
+            /** Owed */
+            owed: string;
+            /** Credit In Favour */
+            credit_in_favour: string;
+            /** Cancelled */
+            cancelled: components["schemas"]["ExitLineOut"][];
+            /** Can Unlink */
+            can_unlink: boolean;
+            /** Warning */
+            warning: string | null;
+        };
+        /** UnlinkedOut */
+        UnlinkedOut: {
+            /**
+             * Lease Id
+             * Format: uuid
+             */
+            lease_id: string;
+            /** Is Active */
+            is_active: boolean;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Credit In Favour */
+            credit_in_favour: string;
         };
         /** UserOut */
         UserOut: {
@@ -2488,6 +3015,11 @@ export interface components {
         VoidIn: {
             /** Reason */
             reason: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
         };
         /**
          * WhatsAppLinkOut
@@ -3959,9 +4491,11 @@ export interface operations {
             };
         };
     };
-    listBuildings: {
+    listProperties: {
         parameters: {
-            query?: never;
+            query?: {
+                archived?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3974,7 +4508,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BuildingOut"][];
+                    "application/json": components["schemas"]["PropertyOut"][];
                 };
             };
             /** @description Not signed in */
@@ -3995,9 +4529,18 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
-    createBuilding: {
+    createProperty: {
         parameters: {
             query?: never;
             header?: never;
@@ -4006,7 +4549,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BuildingIn"];
+                "application/json": components["schemas"]["PropertyIn"];
             };
         };
         responses: {
@@ -4016,7 +4559,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BuildingOut"];
+                    "application/json": components["schemas"]["PropertyDetailOut"];
                 };
             };
             /** @description Not signed in */
@@ -4057,12 +4600,12 @@ export interface operations {
             };
         };
     };
-    getBuilding: {
+    getProperty: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                building_id: string;
+                property_id: string;
             };
             cookie?: never;
         };
@@ -4074,7 +4617,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BuildingOut"];
+                    "application/json": components["schemas"]["PropertyDetailOut"];
                 };
             };
             /** @description Not signed in */
@@ -4106,12 +4649,12 @@ export interface operations {
             };
         };
     };
-    deleteBuilding: {
+    deleteProperty: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                building_id: string;
+                property_id: string;
             };
             cookie?: never;
         };
@@ -4162,18 +4705,18 @@ export interface operations {
             };
         };
     };
-    updateBuilding: {
+    updateProperty: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                building_id: string;
+                property_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BuildingUpdate"];
+                "application/json": components["schemas"]["PropertyUpdate"];
             };
         };
         responses: {
@@ -4183,7 +4726,176 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BuildingOut"];
+                    "application/json": components["schemas"]["PropertyDetailOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archiveProperty: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PropertyDetailOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restoreProperty: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PropertyDetailOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    addTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PropertyTenantIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseWriteOut"];
                 };
             };
             /** @description Not signed in */
@@ -4979,6 +5691,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -5024,68 +5745,6 @@ export interface operations {
             };
             /** @description Not found (or belongs to another organization) */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    endLease: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                lease_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LeaseEnd"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LeaseOut"];
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not found (or belongs to another organization) */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5383,6 +6042,201 @@ export interface operations {
                 };
             };
             /** @description possible_duplicate, idempotency_conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adjustBalance: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustmentIn"];
+            };
+        };
+        responses: {
+            /** @description Already written with this key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description idempotency_conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    previewUnlink: {
+        parameters: {
+            query: {
+                moved_out_on: string;
+            };
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnlinkPreviewOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description lease_inactive */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlinkTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lease_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnlinkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnlinkedOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description balance_owed, credit_in_favour, lease_inactive */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5705,6 +6559,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Request Entity Too Large */
             413: {
                 headers: {
@@ -5745,6 +6608,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getCollections: {
+        parameters: {
+            query?: {
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionsOut"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or belongs to another organization) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    downloadCollectionsReport: {
+        parameters: {
+            query?: {
+                month?: string | null;
+                property_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The month as a PDF */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
                 };
             };
             /** @description Not signed in */

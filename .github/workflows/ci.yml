@@ -48,6 +48,8 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
+      # WeasyPrint (the PDF report) draws text with Pango. Same packages as backend/Dockerfile.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       # --locked: install exactly what uv.lock pins; fail if the lock is out of date with pyproject.
       - run: uv sync --locked
       - run: uv run ruff check .

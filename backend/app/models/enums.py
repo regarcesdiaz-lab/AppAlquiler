@@ -3,6 +3,7 @@
 from enum import StrEnum
 
 from app.domain.messaging_rules import MessageKind
+from app.domain.property_types import PropertyType
 from app.domain.rule_templates import LateFeeFrequency, LateFeeType, RuleTemplate
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "PaymentStatus",
     "PromiseCreator",
     "PromiseStatus",
+    "PropertyType",
     "RuleTemplate",
     "UserRole",
 ]
@@ -93,7 +95,10 @@ class PaymentMethod(StrEnum):
 
 
 class PaymentSource(StrEnum):
-    OWNER_RECORDED = "owner_recorded"  # "Registrar pago": the only source in v1
+    OWNER_RECORDED = "owner_recorded"  # "Registrar pago"
+    # "¿Este mes ya está pagado?" when the tenant was added: nobody said when or how, so it has
+    # no date and no method. Shown as "Pagado antes de usar la app".
+    BEFORE_APP = "before_app"
     WHATSAPP_RECEIPT = "whatsapp_receipt"
     CARD_LINK = "card_link"
     OWNER_UPLOAD = "owner_upload"  # the tenant sent the receipt to the owner, who uploaded it

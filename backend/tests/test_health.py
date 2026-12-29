@@ -1,10 +1,11 @@
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app import __version__
 from app.api import health
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.db import get_db
 
 
@@ -45,4 +46,6 @@ def test_health_reports_database_error(app, client: TestClient) -> None:
 
 
 def test_db_session_is_isolated_per_test(db_session: Session) -> None:
-    assert db_session.execute(text("SELECT current_database()")).scalar() == "alquilerapp_test"
+    assert db_session.execute(text("SELECT current_database()")).scalar() == (
+        make_url(get_settings().TEST_DATABASE_URL).database
+    )

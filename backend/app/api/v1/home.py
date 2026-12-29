@@ -11,16 +11,15 @@ from sqlalchemy import select
 
 from app.api.deps import AUTOMATION_ONLY, CurrentAuth, DbSession, get_owned
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict
-from app.core.timezone import local_today, utc_now
-from app.domain.ledger import ZERO
-from app.domain.periods import period_of
+from app.core.timezone import utc_now
+from app.domain.property_types import unit_name
 from app.domain.visible_status import VACANT, HomeRow, VisibleState, sort_by_urgency
-from app.models import Building, InboxItem, Lease, Message, Organization, Tenant, Unit
+from app.models import Building, InboxItem, Lease, Message, Organization, Unit
 from app.models.enums import ActorType, InboxItemStatus, InboxItemType
 from app.schemas.common import ApiModel
 from app.schemas.notices import NoticeOut
 from app.schemas.properties import InboxItemOut, StatusOut
-from app.services.lease_state import load_lease_states
+from app.services.collections import load_month
 from app.services.messaging import apartment_label, cancel_notice
 from app.services.notices import list_notices
 from app.services.timeline import record_event
@@ -39,8 +38,9 @@ class StateCounts(BaseModel):
 class HomeRowOut(BaseModel):
     unit_id: uuid.UUID
     unit_code: str
-    building_id: uuid.UUID | None
-    building_name: str | None
+    unit_name: str
+    building_id: uuid.UUID
+    building_name: str
     lease_id: uuid.UUID | None
     tenant_id: uuid.UUID | None
     tenant_name: str | None
@@ -93,42 +93,32 @@ def get_home(
 ) -> HomeOut:
     org = db.get(Organization, auth.org_id)
     assert org is not None
-    today = local_today(org.timezone)
-    period = period_of(today)
-
+    month = load_month(db, org)
+    # The units of an archived property are out of use: they aren't "vacant".
     units = db.execute(
         select(Unit, Building)
-        .outerjoin(Building, Building.id == Unit.building_id)
-        .where(Unit.organization_id == org.id)
+        .join(Building, Building.id == Unit.building_id)
+        .where(Unit.organization_id == org.id, Building.archived_at.is_(None))
     ).all()
-    active = db.execute(
-        select(Lease, Tenant)
-        .join(Tenant, Tenant.id == Lease.tenant_id)
-        .where(Lease.organization_id == org.id, Lease.is_active)
-    ).all()
-    lease_by_unit = {lease.unit_id: (lease, tenant) for lease, tenant in active}
-    states = load_lease_states(db, org.id, [lease for lease, _ in active], today, org.timezone)
 
-    expected = collected = ZERO
     counts = StateCounts()
     rows: list[HomeRow[HomeRowOut]] = []
     current: list[tuple[Lease, str, str]] = []
     for unit, building in units:
-        lease, tenant = lease_by_unit.get(unit.id, (None, None))
-        lease_state = states.get(lease.id) if lease else None
+        item_of_month = month.current.get(unit.id)
+        lease = item_of_month.lease if item_of_month else None
+        tenant = item_of_month.tenant if item_of_month else None
+        lease_state = item_of_month.state if item_of_month else None
         visible = lease_state.visible if lease_state else VACANT
-        if lease_state:
-            exp, col = lease_state.expected_and_collected(period)
-            expected += exp
-            collected += col
         setattr(counts, visible.state.value, getattr(counts, visible.state.value) + 1)
         if lease and tenant:
             current.append((lease, tenant.full_name, apartment_label(unit, building)))
         item = HomeRowOut(
             unit_id=unit.id,
             unit_code=unit.code,
-            building_id=unit.building_id,
-            building_name=building.name if building else None,
+            unit_name=unit_name(building.type, building.name, unit.code),
+            building_id=building.id,
+            building_name=building.name,
             lease_id=lease.id if lease else None,
             tenant_id=tenant.id if tenant else None,
             tenant_name=tenant.full_name if tenant else None,
@@ -147,18 +137,19 @@ def get_home(
         if q and q.strip():
             needle = q.strip().lower()
             haystack = " ".join(
-                filter(None, [row.tenant_name, row.tenant_phone, row.unit_code, row.building_name])
+                filter(None, [row.tenant_name, row.tenant_phone, row.unit_name, row.building_name])
             ).lower()
             return needle in haystack
         return True
 
     notices = [NoticeOut.of(view) for view in list_notices(db, org.id)]
-    todo = things_to_do(current, states, today)
+    states = {item.lease.id: item.state for item in month.current.values()}
+    todo = things_to_do(current, states, month.today)
     response.headers["Cache-Control"] = "no-store"  # tenants, balances and account numbers
     return HomeOut(
-        period=period,
-        expected=expected,
-        collected=collected,
+        period=month.period,
+        expected=month.rent.expected,
+        collected=month.rent.collected,
         counts=counts,
         today=TodayOut(
             total=len(notices)

@@ -218,7 +218,7 @@ def test_two_leases_of_one_tenant_never_mix(
         db_session,
         owner.org,
         tenant_id=portfolio.tenant.id,
-        unit_id=make_unit(db_session, owner.org, code="9Z").id,
+        unit_id=make_unit(db_session, owner.org, code="9Z", building_id=portfolio.building.id).id,
         rent_amount=Decimal("7777.00"),
         due_day=15,
     )
@@ -234,7 +234,7 @@ def test_two_leases_of_one_tenant_never_mix(
     db_session.commit()
     first, second = (page(client, db_session, x) for x in (portfolio.lease, other))
     assert first["apartment"] == "Apto 1A, Torre Prueba" and len(first["payments"]) == 1
-    assert second["apartment"] == "Apto 9Z" and second["payments"] == []
+    assert second["apartment"] == "Apto 9Z, Torre Prueba" and second["payments"] == []
     assert second["next_amount"] == "7777.00"
 
     upload(client, headers(db_session, other), JPEG_BYTES, "image/jpeg")

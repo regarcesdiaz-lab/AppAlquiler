@@ -49,10 +49,12 @@ def account_text(bank: str, *, savings: bool, number: str, holder: str, owner_na
     )
 
 
-def debt_text(unit_label: str, amount: Decimal, *, partial: bool) -> str:
+def debt_text(unit_label: str, amount: Decimal, *, partial: bool, rent: bool = True) -> str:
     """ "La renta de Apto 302, por RD$30,000,": never says that what is left is the whole rent."""
     phrases = catalog().phrases
+    rent_phrase = phrases.debt_partial if partial else phrases.debt
+    phrase = rent_phrase if rent else phrases.debt_other
     return render(
-        phrases.debt_partial if partial else phrases.debt,
+        phrase,
         {"unidad": unit_label, "monto": format_dop(amount)},
     )
