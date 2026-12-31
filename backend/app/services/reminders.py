@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.channels.assisted import debt_text
 from app.core.timezone import local_today
 from app.domain.formatting import format_days, format_dop, format_long_date
-from app.domain.ledger import ZERO
+from app.domain.ledger import ZERO, DebitKind
 from app.domain.messaging_rules import BlockReason, MessageKind
 from app.domain.rule_templates import LateFeeType
 from app.domain.visible_status import VisibleState
@@ -100,9 +100,10 @@ def reminder_template(state: LeaseState, unit: str) -> tuple[str, dict[str, str]
     debits = [d for d in state.allocation.open_debits() if d.debit.due_on == due]
     amount = sum((d.outstanding for d in debits), ZERO)
     partial = any(d.paid > 0 for d in debits)
+    rent = all(d.debit.kind == DebitKind.RENT for d in debits)
     params = {
         "monto": format_dop(amount),
-        "deuda": debt_text(unit, amount, partial=partial),
+        "deuda": debt_text(unit, amount, partial=partial, rent=rent),
         "fecha": format_long_date(due),
     }
     if due > state.today:

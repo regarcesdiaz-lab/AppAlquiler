@@ -1685,24 +1685,37 @@
         }
       }
     },
-    "/v1/buildings": {
+    "/v1/properties": {
       "get": {
         "tags": [
           "properties"
         ],
-        "summary": "List Buildings",
-        "operationId": "listBuildings",
+        "summary": "List Properties",
+        "description": "One row per property. An archived one still shows while a former tenant owes money;\n``archived=true`` shows all of them.",
+        "operationId": "listProperties",
+        "parameters": [
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Archived"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/BuildingOut"
-                  },
                   "type": "array",
-                  "title": "Response Listbuildings"
+                  "items": {
+                    "$ref": "#/components/schemas/PropertyOut"
+                  },
+                  "title": "Response Listproperties"
                 }
               }
             }
@@ -1726,6 +1739,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       },
@@ -1733,17 +1756,18 @@
         "tags": [
           "properties"
         ],
-        "summary": "Create Building",
-        "operationId": "createBuilding",
+        "summary": "Create Property",
+        "description": "The property and its units, all or nothing. A single house gets its only one.",
+        "operationId": "createProperty",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BuildingIn"
+                "$ref": "#/components/schemas/PropertyIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -1751,7 +1775,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BuildingOut"
+                  "$ref": "#/components/schemas/PropertyDetailOut"
                 }
               }
             }
@@ -1777,14 +1801,14 @@
             }
           },
           "409": {
-            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
-            }
+            },
+            "description": "Conflict"
           },
           "422": {
             "description": "Validation Error",
@@ -1799,22 +1823,22 @@
         }
       }
     },
-    "/v1/buildings/{building_id}": {
+    "/v1/properties/{property_id}": {
       "get": {
         "tags": [
           "properties"
         ],
-        "summary": "Get Building",
-        "operationId": "getBuilding",
+        "summary": "Get Property",
+        "operationId": "getProperty",
         "parameters": [
           {
-            "name": "building_id",
+            "name": "property_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Building Id"
+              "title": "Property Id"
             }
           }
         ],
@@ -1824,7 +1848,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BuildingOut"
+                  "$ref": "#/components/schemas/PropertyDetailOut"
                 }
               }
             }
@@ -1865,17 +1889,17 @@
         "tags": [
           "properties"
         ],
-        "summary": "Update Building",
-        "operationId": "updateBuilding",
+        "summary": "Update Property",
+        "operationId": "updateProperty",
         "parameters": [
           {
-            "name": "building_id",
+            "name": "property_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Building Id"
+              "title": "Property Id"
             }
           }
         ],
@@ -1884,7 +1908,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BuildingUpdate"
+                "$ref": "#/components/schemas/PropertyUpdate"
               }
             }
           }
@@ -1895,7 +1919,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BuildingOut"
+                  "$ref": "#/components/schemas/PropertyDetailOut"
                 }
               }
             }
@@ -1946,23 +1970,244 @@
         "tags": [
           "properties"
         ],
-        "summary": "Delete Building",
-        "operationId": "deleteBuilding",
+        "summary": "Delete Property",
+        "description": "Only one that never had a tenant. With history it is archived instead.",
+        "operationId": "deleteProperty",
         "parameters": [
           {
-            "name": "building_id",
+            "name": "property_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Building Id"
+              "title": "Property Id"
             }
           }
         ],
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{property_id}/archive": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Archive Property",
+        "operationId": "archiveProperty",
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Property Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyDetailOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{property_id}/restore": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Restore Property",
+        "operationId": "restoreProperty",
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Property Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyDetailOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/properties/{property_id}/tenants": {
+      "post": {
+        "tags": [
+          "properties"
+        ],
+        "summary": "Add Tenant",
+        "description": "\"Agregar inquilino\": the person, the contract and, if it is new, the unit. All or\nnothing.",
+        "operationId": "addTenant",
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Property Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropertyTenantIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseWriteOut"
+                }
+              }
+            }
           },
           "401": {
             "description": "Not signed in",
@@ -3022,6 +3267,16 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3112,89 +3367,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/leases/{lease_id}/end": {
-      "post": {
-        "tags": [
-          "leases"
-        ],
-        "summary": "End Lease",
-        "operationId": "endLease",
-        "parameters": [
-          {
-            "name": "lease_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Lease Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LeaseEnd"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LeaseOut"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (or belongs to another organization)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
           },
           "422": {
             "description": "Validation Error",
@@ -3580,6 +3752,276 @@
           },
           "409": {
             "description": "possible_duplicate, idempotency_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/adjustments": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Adjust Balance",
+        "description": "Works on contracts that ended too: it is how a former tenant's debt is closed.",
+        "operationId": "adjustBalance",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustmentIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdjustmentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Already written with this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdjustmentOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/leases/{lease_id}/unlink": {
+      "get": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Preview Unlink",
+        "description": "What the owner sees before \"Desvincular\". It changes nothing.",
+        "operationId": "previewUnlink",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          },
+          {
+            "name": "moved_out_on",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Moved Out On"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnlinkPreviewOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "lease_inactive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "leases"
+        ],
+        "summary": "Unlink Tenant",
+        "description": "The contract ends and the unit is vacant. Only with nothing owed; a 409 changes nothing.",
+        "operationId": "unlinkTenant",
+        "parameters": [
+          {
+            "name": "lease_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lease Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnlinkIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnlinkedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "balance_owed, credit_in_favour, lease_inactive",
             "content": {
               "application/json": {
                 "schema": {
@@ -4001,6 +4443,16 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -4091,6 +4543,160 @@
                   "$ref": "#/components/schemas/HomeOut"
                 }
               }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/collections/summary": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Get Collections",
+        "operationId": "getCollections",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20\\d{2}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (or belongs to another organization)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/collections/report.pdf": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Download Report",
+        "description": "All the properties, or only one.",
+        "operationId": "downloadCollectionsReport",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20\\d{2}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          },
+          {
+            "name": "property_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Property Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The month as a PDF",
+            "content": {
+              "application/pdf": {}
             }
           },
           "401": {
@@ -4647,7 +5253,7 @@
           "payments"
         ],
         "summary": "Void Payment",
-        "description": "The payment stays in the history as \"Anulado\"; a contrary movement cancels it.",
+        "description": "The payment stays in the history as \"Anulado\"; a contrary movement cancels it.\n\nOn a contract that ended it may leave a debt: 409 ``lease_ended_debt`` with the amount, and\n``confirm`` to go on. The contract stays ended.",
         "operationId": "voidPayment",
         "parameters": [
           {
@@ -5194,6 +5800,76 @@
         ],
         "title": "ActorType"
       },
+      "AdjustmentIn": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Direction"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "direction",
+          "reason"
+        ],
+        "title": "AdjustmentIn",
+        "description": "\"Se fue sin pagar\", \"Acordamos medio mes\"... Positive amount; ``direction`` says if the\ntenant owes less or more."
+      },
+      "AdjustmentOut": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry Id"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Direction"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "balance": {
+            "type": "string",
+            "title": "Balance"
+          },
+          "lease_status": {
+            "$ref": "#/components/schemas/StatusOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_id",
+          "amount",
+          "direction",
+          "reason",
+          "balance",
+          "lease_status"
+        ],
+        "title": "AdjustmentOut"
+      },
       "ApiWarning": {
         "properties": {
           "code": {
@@ -5717,100 +6393,6 @@
         ],
         "title": "Body_uploadAttachment"
       },
-      "BuildingIn": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Name"
-          },
-          "address": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 300
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Address"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "title": "BuildingIn"
-      },
-      "BuildingOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "address": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Address"
-          },
-          "unit_count": {
-            "type": "integer",
-            "title": "Unit Count",
-            "default": 0
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "address"
-        ],
-        "title": "BuildingOut"
-      },
-      "BuildingUpdate": {
-        "properties": {
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "address": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 300
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Address"
-          }
-        },
-        "type": "object",
-        "title": "BuildingUpdate"
-      },
       "ClientType": {
         "type": "string",
         "enum": [
@@ -5819,6 +6401,224 @@
         ],
         "title": "ClientType",
         "description": "Which client signs in: the mobile app (bearer tokens) or the web panel (cookie)."
+      },
+      "CollectionPaymentOut": {
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Payment Id"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "applied": {
+            "type": "string",
+            "title": "Applied"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payment_id",
+          "amount",
+          "applied",
+          "text",
+          "status"
+        ],
+        "title": "CollectionPaymentOut"
+      },
+      "CollectionPropertyOut": {
+        "properties": {
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          },
+          "collected": {
+            "type": "string",
+            "title": "Collected"
+          },
+          "adjusted": {
+            "type": "string",
+            "title": "Adjusted"
+          },
+          "outstanding": {
+            "type": "string",
+            "title": "Outstanding"
+          },
+          "received": {
+            "type": "string",
+            "title": "Received"
+          },
+          "other_debt": {
+            "type": "string",
+            "title": "Other Debt"
+          },
+          "property": {
+            "$ref": "#/components/schemas/PropertyRef"
+          },
+          "tenants": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionTenantOut"
+            },
+            "type": "array",
+            "title": "Tenants"
+          },
+          "former_debt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormerDebtOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected",
+          "collected",
+          "adjusted",
+          "outstanding",
+          "received",
+          "other_debt",
+          "property",
+          "tenants",
+          "former_debt"
+        ],
+        "title": "CollectionPropertyOut"
+      },
+      "CollectionTenantOut": {
+        "properties": {
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          },
+          "collected": {
+            "type": "string",
+            "title": "Collected"
+          },
+          "adjusted": {
+            "type": "string",
+            "title": "Adjusted"
+          },
+          "outstanding": {
+            "type": "string",
+            "title": "Outstanding"
+          },
+          "received": {
+            "type": "string",
+            "title": "Received"
+          },
+          "other_debt": {
+            "type": "string",
+            "title": "Other Debt"
+          },
+          "lease_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Lease Id"
+          },
+          "tenant_name": {
+            "type": "string",
+            "title": "Tenant Name"
+          },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionPaymentOut"
+            },
+            "type": "array",
+            "title": "Payments"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected",
+          "collected",
+          "adjusted",
+          "outstanding",
+          "received",
+          "other_debt",
+          "lease_id",
+          "tenant_name",
+          "unit_name",
+          "status",
+          "payments"
+        ],
+        "title": "CollectionTenantOut"
+      },
+      "CollectionsOut": {
+        "properties": {
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          },
+          "collected": {
+            "type": "string",
+            "title": "Collected"
+          },
+          "adjusted": {
+            "type": "string",
+            "title": "Adjusted"
+          },
+          "outstanding": {
+            "type": "string",
+            "title": "Outstanding"
+          },
+          "received": {
+            "type": "string",
+            "title": "Received"
+          },
+          "other_debt": {
+            "type": "string",
+            "title": "Other Debt"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionPropertyOut"
+            },
+            "type": "array",
+            "title": "Properties"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected",
+          "collected",
+          "adjusted",
+          "outstanding",
+          "received",
+          "other_debt",
+          "month",
+          "properties"
+        ],
+        "title": "CollectionsOut"
       },
       "ConsentMethod": {
         "type": "string",
@@ -5996,6 +6796,14 @@
         ],
         "title": "DevicePlatform"
       },
+      "Direction": {
+        "type": "string",
+        "enum": [
+          "reduce",
+          "increase"
+        ],
+        "title": "Direction"
+      },
       "DocumentType": {
         "type": "string",
         "enum": [
@@ -6036,6 +6844,101 @@
           "detail"
         ],
         "title": "ErrorResponse"
+      },
+      "ExitLineOut": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "amount"
+        ],
+        "title": "ExitLineOut",
+        "description": "\"Renta de diciembre\"."
+      },
+      "FormerDebtOut": {
+        "properties": {
+          "tenants": {
+            "type": "integer",
+            "title": "Tenants"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenants",
+          "amount",
+          "text"
+        ],
+        "title": "FormerDebtOut",
+        "description": "Its own line on the screen: it never changes the state of the property or of a unit."
+      },
+      "FormerTenantOut": {
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Lease Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id"
+          },
+          "tenant_name": {
+            "type": "string",
+            "title": "Tenant Name"
+          },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "moved_out_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Moved Out On"
+          },
+          "owed": {
+            "type": "string",
+            "title": "Owed"
+          },
+          "credit_in_favour": {
+            "type": "string",
+            "title": "Credit In Favour"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lease_id",
+          "tenant_id",
+          "tenant_name",
+          "unit_name",
+          "start_date",
+          "moved_out_on",
+          "owed",
+          "credit_in_favour"
+        ],
+        "title": "FormerTenantOut"
       },
       "HTTPValidationError": {
         "properties": {
@@ -6137,27 +7040,17 @@
             "type": "string",
             "title": "Unit Code"
           },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name"
+          },
           "building_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "format": "uuid",
             "title": "Building Id"
           },
           "building_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Building Name"
           },
           "lease_id": {
@@ -6237,6 +7130,7 @@
         "required": [
           "unit_id",
           "unit_code",
+          "unit_name",
           "building_id",
           "building_name",
           "lease_id",
@@ -6251,9 +7145,9 @@
       },
       "ImportCounts": {
         "properties": {
-          "buildings": {
+          "properties": {
             "type": "integer",
-            "title": "Buildings"
+            "title": "Properties"
           },
           "units": {
             "type": "integer",
@@ -6270,7 +7164,7 @@
         },
         "type": "object",
         "required": [
-          "buildings",
+          "properties",
           "units",
           "tenants",
           "leases"
@@ -6500,33 +7394,6 @@
       },
       "LeaseCreate": {
         "properties": {
-          "unit_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Unit Id"
-          },
-          "tenant_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tenant Id"
-          },
-          "tenant": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TenantIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "rent_amount": {
             "anyOf": [
               {
@@ -6591,6 +7458,30 @@
             ],
             "title": "Rule Set Id"
           },
+          "current_month_paid": {
+            "type": "boolean",
+            "title": "Current Month Paid"
+          },
+          "current_month_payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonthPaymentIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviousBalanceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "consent_confirmed": {
             "type": "boolean",
             "title": "Consent Confirmed"
@@ -6606,16 +7497,44 @@
               }
             ],
             "title": "Consent Evidence"
+          },
+          "unit_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Unit Id"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
-          "unit_id",
           "rent_amount",
           "due_day",
           "late_fee_agreed",
           "start_date",
-          "consent_confirmed"
+          "current_month_paid",
+          "consent_confirmed",
+          "unit_id"
         ],
         "title": "LeaseCreate"
       },
@@ -6630,15 +7549,12 @@
           "unit": {
             "$ref": "#/components/schemas/UnitOut"
           },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name"
+          },
           "building": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BuildingOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/PropertyRef"
           },
           "status": {
             "$ref": "#/components/schemas/StatusOut"
@@ -6700,6 +7616,7 @@
           "lease",
           "tenant",
           "unit",
+          "unit_name",
           "building",
           "status",
           "balance",
@@ -6711,20 +7628,6 @@
           "timeline"
         ],
         "title": "LeaseDetail"
-      },
-      "LeaseEnd": {
-        "properties": {
-          "end_date": {
-            "type": "string",
-            "format": "date",
-            "title": "End Date"
-          }
-        },
-        "type": "object",
-        "required": [
-          "end_date"
-        ],
-        "title": "LeaseEnd"
       },
       "LeaseOut": {
         "properties": {
@@ -6788,6 +7691,10 @@
             ],
             "title": "End Date"
           },
+          "billed_from": {
+            "type": "string",
+            "title": "Billed From"
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
@@ -6805,6 +7712,7 @@
           "late_fee_agreed",
           "start_date",
           "end_date",
+          "billed_from",
           "is_active"
         ],
         "title": "LeaseOut"
@@ -6871,6 +7779,10 @@
             ],
             "title": "End Date"
           },
+          "billed_from": {
+            "type": "string",
+            "title": "Billed From"
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
@@ -6897,27 +7809,17 @@
             "type": "string",
             "title": "Unit Code"
           },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name"
+          },
           "building_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "format": "uuid",
             "title": "Building Id"
           },
           "building_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Building Name"
           }
         },
@@ -6933,11 +7835,13 @@
           "late_fee_agreed",
           "start_date",
           "end_date",
+          "billed_from",
           "is_active",
           "status",
           "tenant_name",
           "tenant_phone",
           "unit_code",
+          "unit_name",
           "building_id",
           "building_name"
         ],
@@ -7205,6 +8109,24 @@
           "message"
         ],
         "title": "MessageOut"
+      },
+      "MonthPaymentIn": {
+        "properties": {
+          "paid_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Paid On"
+          },
+          "method": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paid_on",
+          "method"
+        ],
+        "title": "MonthPaymentIn"
       },
       "NoticeChannel": {
         "type": "string",
@@ -7635,15 +8557,12 @@
             "type": "string",
             "title": "Unit Code"
           },
+          "unit_name": {
+            "type": "string",
+            "title": "Unit Name"
+          },
           "building_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Building Name"
           },
           "amount": {
@@ -7651,8 +8570,15 @@
             "title": "Amount"
           },
           "paid_on": {
-            "type": "string",
-            "format": "date",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Paid On"
           },
           "status": {
@@ -7755,6 +8681,7 @@
           "lease_id",
           "tenant_name",
           "unit_code",
+          "unit_name",
           "building_name",
           "amount",
           "paid_on",
@@ -7865,6 +8792,7 @@
         "type": "string",
         "enum": [
           "owner_recorded",
+          "before_app",
           "whatsapp_receipt",
           "card_link",
           "owner_upload"
@@ -8167,6 +9095,39 @@
         ],
         "title": "PortalPaymentOut"
       },
+      "PreviousBalanceIn": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "PreviousBalanceIn"
+      },
       "PromiseCreatedOut": {
         "properties": {
           "promise": {
@@ -8270,6 +9231,591 @@
           "created_by"
         ],
         "title": "PromiseOut"
+      },
+      "PropertyDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PropertyType"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "type_name": {
+            "type": "string",
+            "title": "Type Name"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "units_total": {
+            "type": "integer",
+            "title": "Units Total"
+          },
+          "units_occupied": {
+            "type": "integer",
+            "title": "Units Occupied"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PropertyStateOut"
+          },
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          },
+          "collected": {
+            "type": "string",
+            "title": "Collected"
+          },
+          "former_debt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormerDebtOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyUnitOut"
+            },
+            "type": "array",
+            "title": "Units"
+          },
+          "former_tenants": {
+            "items": {
+              "$ref": "#/components/schemas/FormerTenantOut"
+            },
+            "type": "array",
+            "title": "Former Tenants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "address",
+          "type_name",
+          "archived_at",
+          "units_total",
+          "units_occupied",
+          "status",
+          "expected",
+          "collected",
+          "former_debt",
+          "units",
+          "former_tenants"
+        ],
+        "title": "PropertyDetailOut"
+      },
+      "PropertyIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PropertyType"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Address"
+          },
+          "units": {
+            "items": {
+              "type": "string",
+              "maxLength": 40,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Units",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "address"
+        ],
+        "title": "PropertyIn"
+      },
+      "PropertyOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PropertyType"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "type_name": {
+            "type": "string",
+            "title": "Type Name"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "units_total": {
+            "type": "integer",
+            "title": "Units Total"
+          },
+          "units_occupied": {
+            "type": "integer",
+            "title": "Units Occupied"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PropertyStateOut"
+          },
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          },
+          "collected": {
+            "type": "string",
+            "title": "Collected"
+          },
+          "former_debt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormerDebtOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "address",
+          "type_name",
+          "archived_at",
+          "units_total",
+          "units_occupied",
+          "status",
+          "expected",
+          "collected",
+          "former_debt"
+        ],
+        "title": "PropertyOut"
+      },
+      "PropertyRef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PropertyType"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "address"
+        ],
+        "title": "PropertyRef"
+      },
+      "PropertyStateOut": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/VisibleState"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "label"
+        ],
+        "title": "PropertyStateOut",
+        "description": "The most urgent of its units: \"Vacío\" only when all of them are."
+      },
+      "PropertyTenantIn": {
+        "properties": {
+          "rent_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Rent Amount"
+          },
+          "due_day": {
+            "type": "integer",
+            "maximum": 31.0,
+            "minimum": 1.0,
+            "title": "Due Day"
+          },
+          "deposit_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Deposit Amount",
+            "default": "0.00"
+          },
+          "late_fee_agreed": {
+            "type": "boolean",
+            "title": "Late Fee Agreed"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "rule_set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Set Id"
+          },
+          "current_month_paid": {
+            "type": "boolean",
+            "title": "Current Month Paid"
+          },
+          "current_month_payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonthPaymentIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviousBalanceIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "consent_confirmed": {
+            "type": "boolean",
+            "title": "Consent Confirmed"
+          },
+          "consent_evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent Evidence"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/TenantIn"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id"
+          },
+          "new_unit_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Unit Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rent_amount",
+          "due_day",
+          "late_fee_agreed",
+          "start_date",
+          "current_month_paid",
+          "consent_confirmed",
+          "tenant"
+        ],
+        "title": "PropertyTenantIn",
+        "description": "\"Agregar inquilino\" from a property."
+      },
+      "PropertyType": {
+        "type": "string",
+        "enum": [
+          "apartments",
+          "houses",
+          "single_house"
+        ],
+        "title": "PropertyType"
+      },
+      "PropertyUnitOut": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Unit Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "lease_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lease Id"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "tenant_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Name"
+          },
+          "tenant_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Phone"
+          },
+          "rent_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rent Amount"
+          },
+          "next_due_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due On"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StatusOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "unit_id",
+          "code",
+          "name",
+          "lease_id",
+          "tenant_id",
+          "tenant_name",
+          "tenant_phone",
+          "rent_amount",
+          "next_due_on",
+          "status"
+        ],
+        "title": "PropertyUnitOut"
+      },
+      "PropertyUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          }
+        },
+        "type": "object",
+        "title": "PropertyUpdate",
+        "description": "What isn't sent (or is null) stays as it is."
       },
       "PunctualityMonth": {
         "properties": {
@@ -9245,15 +10791,8 @@
       "UnitIn": {
         "properties": {
           "building_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "format": "uuid",
             "title": "Building Id"
           },
           "code": {
@@ -9277,6 +10816,7 @@
         },
         "type": "object",
         "required": [
+          "building_id",
           "code"
         ],
         "title": "UnitIn"
@@ -9289,15 +10829,8 @@
             "title": "Id"
           },
           "building_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "format": "uuid",
             "title": "Building Id"
           },
           "code": {
@@ -9379,6 +10912,136 @@
         },
         "type": "object",
         "title": "UnitUpdate"
+      },
+      "UnlinkIn": {
+        "properties": {
+          "moved_out_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Moved Out On"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "moved_out_on"
+        ],
+        "title": "UnlinkIn"
+      },
+      "UnlinkPreviewOut": {
+        "properties": {
+          "moved_out_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Moved Out On"
+          },
+          "exit_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Month"
+          },
+          "exit_rent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Rent"
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/ExitLineOut"
+            },
+            "type": "array",
+            "title": "Pending"
+          },
+          "owed": {
+            "type": "string",
+            "title": "Owed"
+          },
+          "credit_in_favour": {
+            "type": "string",
+            "title": "Credit In Favour"
+          },
+          "cancelled": {
+            "items": {
+              "$ref": "#/components/schemas/ExitLineOut"
+            },
+            "type": "array",
+            "title": "Cancelled"
+          },
+          "can_unlink": {
+            "type": "boolean",
+            "title": "Can Unlink"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "required": [
+          "moved_out_on",
+          "exit_month",
+          "exit_rent",
+          "pending",
+          "owed",
+          "credit_in_favour",
+          "cancelled",
+          "can_unlink",
+          "warning"
+        ],
+        "title": "UnlinkPreviewOut"
+      },
+      "UnlinkedOut": {
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Lease Id"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "credit_in_favour": {
+            "type": "string",
+            "title": "Credit In Favour"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lease_id",
+          "is_active",
+          "end_date",
+          "credit_in_favour"
+        ],
+        "title": "UnlinkedOut"
       },
       "UserOut": {
         "properties": {
@@ -9489,6 +11152,11 @@
             "type": "string",
             "maxLength": 300,
             "title": "Reason"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
           }
         },
         "type": "object",

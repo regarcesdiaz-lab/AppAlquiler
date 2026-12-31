@@ -7,8 +7,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.domain.periods import period_of
 from app.domain.rule_templates import PRESETS, RuleTemplate
 from app.models import (
+    Building,
     Lease,
     LedgerEntry,
     Organization,
@@ -19,7 +21,14 @@ from app.models import (
     Unit,
     User,
 )
-from app.models.enums import ActorType, LedgerEntryType, NoticeChannel, PaymentMethod, PaymentSource
+from app.models.enums import (
+    ActorType,
+    LedgerEntryType,
+    NoticeChannel,
+    PaymentMethod,
+    PaymentSource,
+    PropertyType,
+)
 
 _counter = itertools.count(1)
 
@@ -56,8 +65,15 @@ def make_user(db: Session, org: Organization, **kwargs: Any) -> User:
     )
 
 
+def make_building(db: Session, org: Organization, **kwargs: Any) -> Building:
+    values = {"name": f"Residencial {_next()}", "type": PropertyType.APARTMENTS, **kwargs}
+    return add(db, Building(organization_id=org.id, **values))
+
+
 def make_unit(db: Session, org: Organization, **kwargs: Any) -> Unit:
-    return add(db, Unit(organization_id=org.id, code=kwargs.pop("code", f"U{_next()}"), **kwargs))
+    building_id = kwargs.pop("building_id", None) or make_building(db, org).id
+    code = kwargs.pop("code", f"U{_next()}")
+    return add(db, Unit(organization_id=org.id, building_id=building_id, code=code, **kwargs))
 
 
 def make_tenant(db: Session, org: Organization, **kwargs: Any) -> Tenant:
@@ -76,6 +92,7 @@ def make_tenant(db: Session, org: Organization, **kwargs: Any) -> Tenant:
 def make_lease(db: Session, org: Organization, **kwargs: Any) -> Lease:
     unit_id = kwargs.pop("unit_id", None) or make_unit(db, org).id
     tenant_id = kwargs.pop("tenant_id", None) or make_tenant(db, org).id
+    start_date = kwargs.pop("start_date", dt.date(2026, 1, 1))
     return add(
         db,
         Lease(
@@ -84,7 +101,8 @@ def make_lease(db: Session, org: Organization, **kwargs: Any) -> Lease:
             tenant_id=tenant_id,
             rent_amount=kwargs.pop("rent_amount", Decimal("25000.00")),
             due_day=kwargs.pop("due_day", 1),
-            start_date=kwargs.pop("start_date", dt.date(2026, 1, 1)),
+            start_date=start_date,
+            billed_from=kwargs.pop("billed_from", period_of(start_date)),
             **kwargs,
         ),
     )

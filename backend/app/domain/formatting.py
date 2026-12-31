@@ -54,7 +54,23 @@ def format_days(days: int) -> str:
     return "1 día" if days == 1 else f"{days} días"
 
 
+def month_name(period: str) -> str:
+    """'2026-11' → 'noviembre'."""
+    return MONTHS[int(period.split("-")[1]) - 1]
+
+
+def format_full_date(day: dt.date) -> str:
+    """'26 de diciembre de 2026'."""
+    return f"{format_day_month(day)} de {day.year}"
+
+
 def format_month_year(period: str) -> str:
     """'2026-11' → 'noviembre 2026'."""
     year, month = period.split("-")
     return f"{MONTHS[int(month) - 1]} {year}"
+
+
+def former_debt_text(count: int, amount: Decimal) -> str:
+    """ "1 inquilino anterior debe RD$26,000": on the screens and in the report."""
+    who = "1 inquilino anterior debe" if count == 1 else f"{count} inquilinos anteriores deben"
+    return f"{who} {format_dop(amount)}"

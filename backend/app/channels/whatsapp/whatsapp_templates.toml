@@ -34,6 +34,8 @@ usted = "Responda BAJA si no desea recibir mensajes."
 [assisted.phrases]
 debt = "La renta de {{unidad}}, por {{monto}},"
 debt_partial = "Lo que falta de la renta de {{unidad}}, {{monto}},"
+# "Balance anterior" or an adjustment: it isn't the rent of a month.
+debt_other = "El balance pendiente de {{unidad}}, {{monto}},"
 account_own = "{{banco}}, {{tipo}}, No. {{numero}}, a mi nombre, {{titular}}"
 account_other = "{{banco}}, {{tipo}}, No. {{numero}}, a nombre de {{titular}}"
 savings = "ahorros"

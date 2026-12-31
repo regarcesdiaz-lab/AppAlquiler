@@ -73,11 +73,11 @@ from app.services import messaging, tenant_actions
 from app.services.messaging import (
     Recipient,
     SendBlockedError,
-    apartment_label,
     button_payload,
     parse_payload,
     recipient_for_lease,
     recipient_for_owner,
+    unit_label,
 )
 from app.services.tenant_actions import Answer, is_opted_out
 from app.services.timeline import record_event
@@ -273,7 +273,7 @@ def find_candidates(db: Session, phone: str) -> list[Candidate]:
         )
         .join(Organization, Organization.id == Lease.organization_id)
         .join(Unit, and_(Unit.id == Lease.unit_id, Unit.organization_id == Lease.organization_id))
-        .outerjoin(
+        .join(
             Building,
             and_(Building.id == Unit.building_id, Building.organization_id == Unit.organization_id),
         )
@@ -723,11 +723,9 @@ def _choice_row(candidate: Candidate) -> ListRowOut:
     if candidate.role == ContactType.OWNER:
         title, description = cat.label("owner_row"), candidate.org.name
     else:
-        assert candidate.unit is not None
-        title = apartment_label(candidate.unit, None)
-        description = candidate.org.name
-        if candidate.building is not None:
-            description = f"{description} · {candidate.building.name}"
+        assert candidate.unit is not None and candidate.building is not None
+        title = unit_label(candidate.unit, candidate.building)
+        description = f"{candidate.org.name} · {candidate.building.name}"
     return ListRowOut(
         f"v1:pick:{candidate.key}",
         title[:24],

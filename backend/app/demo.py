@@ -1,13 +1,19 @@
-"""Demo data: one organization with 2 buildings, 7 units (1 vacant) and 6 tenants.
+"""Demo data: one organization with a property of each type and more (4), 10 units (2 vacant),
+8 tenants and a former one.
 
 Dates are relative to "today" in the business time zone, so the demo always shows the same
 situation whenever it is loaded:
 
-* paid (x2)   everything paid; one of them has a payment recorded twice and voided
+* paid (x3)   everything paid; one of them has a payment recorded twice and voided
 * partial     due 2 days ago, still in grace; half paid yesterday, with its receipt attached
 * promise     due 6 days ago; agreed to pay today
 * upcoming    due in 5 days; the contract ends in 20 days
 * overdue     due 12 days ago (past the 3-day grace); late fee posted, two notices sent
+* previous    added this month with a contract from two years ago: this month was already paid
+              ("Pagado antes de usar la app") and still owes from before ("Balance anterior")
+
+The former tenant left last month owing nothing. Voiding one of their payments shows the debt of
+somebody who is no longer there.
 
 As in v1: the notices went out from the owner's WhatsApp and the owner recorded every payment.
 Every contract has a real PDF attached.
@@ -32,6 +38,7 @@ from app.domain.formatting import format_days, format_dop, format_long_date
 from app.domain.ledger import LateFeeRules, late_fee_for_charge
 from app.domain.media import PDF
 from app.domain.periods import add_months, due_date, period_of
+from app.domain.property_types import SINGLE_HOUSE_UNIT_CODE, PropertyType
 from app.domain.rule_templates import PRESETS, RulePreset, RuleTemplate
 from app.models import (
     AssistantProfile,
@@ -70,6 +77,7 @@ from app.models.enums import (
     PromiseCreator,
     UserRole,
 )
+from app.services.leasing import PREVIOUS_BALANCE
 from app.services.messaging import assisted_text, lease_params, recipient_for_lease, unit_label
 from app.services.storage import get_storage, organization_prefix
 
@@ -111,6 +119,7 @@ class Scenario(StrEnum):
     PROMISE = "promise"
     UPCOMING = "upcoming"
     OVERDUE = "overdue"
+    PREVIOUS = "previous"
 
 
 @dataclass(frozen=True)
@@ -127,11 +136,27 @@ class _TenantSpec:
     flexible_rules: bool = False
     ends_in: int | None = None  # days from today to the end of the contract
     recorded_twice: bool = False
+    previous_balance: Decimal | None = None  # owed from before using the app
+    left: bool = False  # a former tenant
 
 
 _BUILDINGS = {
-    "palmas": ("Residencial Las Palmas", "Calle Las Palmas 12, Naco, Santo Domingo"),
-    "mirador": ("Torre Mirador", "Av. Juan Pablo Duarte 85, Santiago"),
+    "palmas": (
+        "Residencial Las Palmas",
+        PropertyType.APARTMENTS,
+        "Calle Las Palmas 12, Naco, Santo Domingo",
+    ),
+    "mirador": (
+        "Torre Mirador",
+        PropertyType.APARTMENTS,
+        "Av. Juan Pablo Duarte 85, Santiago",
+    ),
+    "pinos": ("Residencial Los Pinos", PropertyType.HOUSES, "Carretera Los Pinos, La Vega"),
+    "jarabacoa": (
+        "Casa de Jarabacoa",
+        PropertyType.SINGLE_HOUSE,
+        "Calle del Río 4, Jarabacoa",
+    ),
 }
 
 _UNITS = [
@@ -141,7 +166,10 @@ _UNITS = [
     ("palmas", "2B"),
     ("mirador", "301"),
     ("mirador", "302"),
-    ("mirador", "401"),  # vacant
+    ("mirador", "401"),  # vacant: its tenant left last month
+    ("pinos", "1"),
+    ("pinos", "2"),  # vacant
+    ("jarabacoa", SINGLE_HOUSE_UNIT_CODE),
 ]
 
 # 555 numbers are fictional in the North American Numbering Plan (+1 809/829/849).
@@ -203,7 +231,37 @@ _TENANTS = [
         Scenario.OVERDUE,
         due_offset=-12,
     ),
+    _TenantSpec(
+        "pinos",
+        "1",
+        "Carlos Báez",
+        "+18495550108",
+        Decimal("18000.00"),
+        Scenario.PREVIOUS,
+        due_day=10,
+        previous_balance=Decimal("6000.00"),
+    ),
+    _TenantSpec(
+        "jarabacoa",
+        SINGLE_HOUSE_UNIT_CODE,
+        "Elena Santos",
+        "+18295550109",
+        Decimal("40000.00"),
+        Scenario.PAID,
+        due_day=15,
+    ),
 ]
+
+_FORMER = _TenantSpec(
+    "mirador",
+    "401",
+    "Miguel Rosario",
+    "+18095550107",
+    Decimal("26000.00"),
+    Scenario.PAID,
+    due_day=5,
+    left=True,
+)
 
 
 @dataclass
@@ -211,6 +269,7 @@ class DemoResult:
     organization_id: uuid.UUID
     owner_id: uuid.UUID
     vacant_unit_id: uuid.UUID
+    former_lease_id: uuid.UUID | None = None
     leases: dict[uuid.UUID, Scenario] = field(default_factory=dict)
 
 
@@ -329,9 +388,14 @@ class _Builder:
             payment_id=str(payment.id) if payment else None,
         )
 
-    def charge(self, lease: Lease, period: str) -> None:
-        when = self.at(due_date(period, lease.due_day) - dt.timedelta(days=7), 9)
-        self.add(
+    def unit_name(self, unit: Unit) -> str:
+        building = self.db.get(Building, unit.building_id)
+        assert building is not None
+        return unit_label(unit, building)
+
+    def charge(self, lease: Lease, period: str, when: dt.datetime | None = None) -> LedgerEntry:
+        when = when or self.at(due_date(period, lease.due_day) - dt.timedelta(days=7), 9)
+        entry = self.add(
             LedgerEntry(
                 organization_id=self.org.id,
                 lease_id=lease.id,
@@ -350,6 +414,7 @@ class _Builder:
             period=period,
             amount=str(lease.rent_amount),
         )
+        return entry
 
     def payment(
         self,
@@ -415,7 +480,7 @@ class _Builder:
 
     def recorded_twice(self, lease: Lease, period: str, original: Payment) -> None:
         """ "Anular pago": the second one stays in the history, with its contrary movement."""
-        assert original.confirmed_at is not None and original.method is not None
+        assert original.confirmed_at and original.method and original.paid_on
         reason = "Lo registré dos veces."
         when = original.confirmed_at + dt.timedelta(minutes=2)
         payment = self.payment(
@@ -537,8 +602,10 @@ class _Builder:
         )
 
         buildings = {
-            key: self.add(Building(organization_id=self.org.id, name=name, address=address))
-            for key, (name, address) in _BUILDINGS.items()
+            key: self.add(
+                Building(organization_id=self.org.id, name=name, type=type_, address=address)
+            )
+            for key, (name, type_, address) in _BUILDINGS.items()
         }
         units = {
             (b, code): self.add(
@@ -560,6 +627,9 @@ class _Builder:
                 flexible_rules if spec.flexible_rules else None,
             )
             result.leases[lease.id] = spec.scenario
+            if spec.previous_balance is not None:
+                self._added_this_month(lease, spec.previous_balance)
+                continue
 
             if spec.due_offset is None:
                 current_period = period_of(today)
@@ -581,8 +651,104 @@ class _Builder:
 
             self._scenario_details(spec, lease, current_period, standard)
 
+        result.former_lease_id = self._former_tenant(units[(_FORMER.building, _FORMER.unit)]).id
         self.issue_receipts()
         return result
+
+    def _added_at(self) -> dt.datetime:
+        """When a tenant with an old contract was added: this month, two days ago if possible."""
+        first = self.today.replace(day=1)
+        return self.at(max(first, self.today - dt.timedelta(days=2)), 8)
+
+    def _added_this_month(self, lease: Lease, previous: Decimal) -> None:
+        """The two questions: "¿Te debe algo de antes?" and "¿Este mes ya está pagado?"."""
+        when = self._added_at()
+        period = lease.billed_from
+        due_on = due_date(add_months(period, -1), lease.due_day)
+        self.add(
+            LedgerEntry(
+                organization_id=self.org.id,
+                lease_id=lease.id,
+                type=LedgerEntryType.ADJUSTMENT,
+                amount=previous,
+                period=period_of(due_on),
+                due_on=due_on,
+                reference=PREVIOUS_BALANCE,
+                reason=PREVIOUS_BALANCE,
+                created_by_user_id=self.owner.id,
+                created_at=when,
+            )
+        )
+        self.event(
+            lease,
+            "previous_balance.added",
+            ActorType.OWNER,
+            when,
+            amount=str(previous),
+            due_on=due_on.isoformat(),
+        )
+        charge = self.charge(lease, period, when)
+        payment = self.add(
+            Payment(
+                organization_id=self.org.id,
+                lease_id=lease.id,
+                amount=lease.rent_amount,
+                status=PaymentStatus.CONFIRMED,
+                source=PaymentSource.BEFORE_APP,
+                confirmed_by_user_id=self.owner.id,
+                confirmed_at=when,
+                created_at=when,
+                updated_at=when,
+            )
+        )
+        self.add(
+            LedgerEntry(
+                organization_id=self.org.id,
+                lease_id=lease.id,
+                payment_id=payment.id,
+                type=LedgerEntryType.PAYMENT,
+                amount=-payment.amount,
+                period=period,
+                applies_to_entry_id=charge.id,
+                reference=f"Pago {period}",
+                created_at=when,
+            )
+        )
+        self.event(
+            lease,
+            "payment.recorded",
+            ActorType.OWNER,
+            when,
+            payment_id=str(payment.id),
+            amount=str(payment.amount),
+            paid_on=None,
+            method=None,
+            period=period,
+            before_app=True,
+        )
+
+    def _former_tenant(self, unit: Unit) -> Lease:
+        """Everything paid, and gone on the last day of last month."""
+        lease = self._tenant_with_lease(_FORMER, unit, None)
+        contract_end_date = lease.end_date
+        moved_out_on = self.today.replace(day=1) - dt.timedelta(days=1)
+        period = period_of(lease.start_date)
+        while period <= period_of(moved_out_on):
+            self.charge(lease, period)
+            self.rent_payment(lease, period, PaymentMethod.TRANSFER)
+            period = add_months(period, 1)
+        lease.is_active = False
+        lease.end_date = moved_out_on
+        self.event(
+            lease,
+            "lease.unlinked",
+            ActorType.OWNER,
+            self.at(moved_out_on, 17),
+            moved_out_on=moved_out_on.isoformat(),
+            contract_end_date=contract_end_date.isoformat() if contract_end_date else None,
+            credit_in_favour="0.00",
+        )
+        return lease
 
     def _tenant_with_lease(
         self,
@@ -600,8 +766,14 @@ class _Builder:
             due_day = (self.today + dt.timedelta(days=spec.due_offset)).day
         # A contract about to end started a year ago; the others, a few months ago.
         months = HISTORY_MONTHS if spec.ends_in is None else 11
+        if spec.previous_balance is not None:
+            months = 24
         start = due_date(add_months(period_of(self.today), -months), 1)
-        end = add_years(start, 1)
+        end: dt.date | None = add_years(start, 1)
+        signed_at = self.at(start - dt.timedelta(days=10), 11)
+        billed_from = period_of(start)
+        if spec.previous_balance is not None:  # renewed without a date
+            end, signed_at, billed_from = None, self._added_at(), period_of(self.today)
         if spec.ends_in is not None:
             end = self.today + dt.timedelta(days=spec.ends_in)
         lease = self.add(
@@ -616,10 +788,10 @@ class _Builder:
                 late_fee_agreed=True,
                 start_date=start,
                 end_date=end,
+                billed_from=billed_from,
                 is_active=True,
             )
         )
-        signed_at = self.at(start - dt.timedelta(days=10), 11)
         self.event(
             lease, "lease.created", ActorType.OWNER, signed_at, rent=str(spec.rent), due_day=due_day
         )
@@ -649,7 +821,7 @@ class _Builder:
             f"Contrato {unit.code} - {spec.name}.pdf",
             signed_at,
             "Contrato de alquiler (datos de prueba)",
-            f"{unit_label(unit)}: {spec.name}",
+            f"{self.unit_name(unit)}: {spec.name}",
             f"Renta: {format_dop(spec.rent)}",
         )
         return lease
@@ -665,7 +837,7 @@ class _Builder:
         due = due_date(period, lease.due_day)
         unit = self.db.get(Unit, lease.unit_id)
         assert unit is not None
-        debt = debt_text(unit_label(unit), lease.rent_amount, partial=False)
+        debt = debt_text(self.unit_name(unit), lease.rent_amount, partial=False)
 
         if spec.scenario == Scenario.PARTIAL:
             yesterday = today - dt.timedelta(days=1)

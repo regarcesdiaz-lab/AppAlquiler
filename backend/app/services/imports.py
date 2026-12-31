@@ -1,4 +1,4 @@
-"""Import buildings, units, tenants and leases from the Excel template. All or nothing.
+"""Import properties, units, tenants and leases from the Excel template. All or nothing.
 
 Every row is validated first. If any row has an error nothing is written, and the owner gets
 the list of errors by row and column. Formulas are never evaluated (cached values only).
@@ -18,15 +18,15 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.timezone import utc_now
+from app.core.timezone import local_today
 from app.domain.deposit import deposit_warning
 from app.domain.ledger import money
 from app.domain.phones import InvalidPhoneError, normalize_phone, phone_warning
-from app.models import Building, ConsentRecord, Lease, Tenant, Unit
-from app.models.enums import ConsentMethod
-from app.schemas.properties import DEFAULT_CONSENT_EVIDENCE
-from app.services.exports import IMPORT_COLUMNS, TEMPLATE_SHEET
-from app.services.messaging import send_welcome
+from app.domain.property_types import SINGLE_HOUSE_UNIT_CODE, TYPE_NAMES, PropertyType
+from app.models import Building, Lease, Organization, Unit
+from app.services import leasing
+from app.services import properties as property_service
+from app.services.exports import IMPORT_ALIASES, IMPORT_COLUMNS, TEMPLATE_SHEET, TYPE_WORDS
 from app.services.timeline import record_event
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -51,8 +51,9 @@ class RowIssue:
 @dataclass
 class ParsedRow:
     row: int
-    building: str | None
-    unit: str
+    building: str
+    type: PropertyType | None  # may come only in one of the property's rows
+    unit: str  # empty for a single house
     address: str | None
     tenant_name: str
     phone: str
@@ -63,6 +64,18 @@ class ParsedRow:
     start_date: dt.date
     end_date: dt.date | None
     late_fee_agreed: bool
+    opening: leasing.Opening
+
+    @property
+    def terms(self) -> leasing.LeaseTerms:
+        return leasing.LeaseTerms(
+            rent_amount=self.rent,
+            due_day=self.due_day,
+            deposit_amount=self.deposit,
+            late_fee_agreed=self.late_fee_agreed,
+            start_date=self.start_date,
+            end_date=self.end_date,
+        )
 
 
 @dataclass
@@ -72,7 +85,7 @@ class ImportReport:
     errors: list[RowIssue] = field(default_factory=list)
     warnings: list[RowIssue] = field(default_factory=list)
     created: dict[str, int] = field(
-        default_factory=lambda: {"buildings": 0, "units": 0, "tenants": 0, "leases": 0}
+        default_factory=lambda: {"properties": 0, "units": 0, "tenants": 0, "leases": 0}
     )
 
 
@@ -82,7 +95,12 @@ def _norm(text: str) -> str:
     return " ".join(stripped.lower().replace("¿", "").replace("?", "").split())
 
 
-_HEADER_KEYS = {_norm(title): key for key, title in IMPORT_COLUMNS}
+_HEADER_KEYS = {_norm(title): key for key, title in IMPORT_COLUMNS} | {
+    _norm(title): key for title, key in IMPORT_ALIASES.items()
+}
+_TYPES = {_norm(word): type_ for word, type_ in TYPE_WORDS.items()} | {
+    _norm(name): type_ for type_, name in TYPE_NAMES.items()
+}
 
 
 def _text(value: Any) -> str | None:
@@ -167,7 +185,9 @@ def read_rows(content: bytes) -> tuple[list[tuple[int, dict[str, Any]]], list[st
         workbook.close()
 
 
-def _parse_row(number: int, raw: dict[str, Any], report: ImportReport) -> ParsedRow | None:
+def _parse_row(
+    number: int, raw: dict[str, Any], report: ImportReport, today: dt.date
+) -> ParsedRow | None:
     errors_before = len(report.errors)
 
     def error(key: str, message: str) -> None:
@@ -188,8 +208,13 @@ def _parse_row(number: int, raw: dict[str, Any], report: ImportReport) -> Parsed
             error(key, f"Máximo {max_len} caracteres.")
         return text
 
-    building = optional_text("building", 120)
-    unit = required_text("unit", 40)
+    building = required_text("building", 120)
+    type_ = None
+    if (raw_type := _text(raw.get("type"))) is not None:
+        type_ = _TYPES.get(_norm(raw_type))
+        if type_ is None:
+            error("type", "Escribe Apartamentos, Casas o Casa individual.")
+    unit = optional_text("unit", 40) or ""
     address = optional_text("address", 300)
     tenant_name = required_text("tenant_name", 200)
 
@@ -273,15 +298,39 @@ def _parse_row(number: int, raw: dict[str, Any], report: ImportReport) -> Parsed
             "por WhatsApp.",
         )
 
+    month_paid = False
+    try:
+        month_paid = _yes_no(raw.get("month_paid"))
+    except ValueError:
+        error("month_paid", "Escribe Sí o No.")
+
+    previous = None
+    if _text(raw.get("previous_balance")) is not None:
+        try:
+            # 0 is the same as empty: owes nothing.
+            previous = _decimal(raw.get("previous_balance")) or None
+            if previous is not None and previous < 0:
+                error("previous_balance", "Escribe lo que te debe como un número positivo.")
+        except ValueError:
+            error("previous_balance", "Escribe lo que te debe como número, por ejemplo 6000.")
+
+    previous_due = None
+    if _text(raw.get("previous_due_on")) is not None:
+        try:
+            previous_due = _date(raw.get("previous_due_on"))
+        except ValueError:
+            error("previous_due_on", "Fecha no válida. Usa DD/MM/AAAA.")
+
     if len(report.errors) > errors_before:
         return None
     if warning := deposit_warning(deposit, rent):
         report.warnings.append(
             RowIssue(number, TITLES["deposit"], warning.message, "deposit_above_legal_max")
         )
-    return ParsedRow(
+    parsed = ParsedRow(
         number,
         building,
+        type_,
         unit,
         address,
         tenant_name,
@@ -293,10 +342,23 @@ def _parse_row(number: int, raw: dict[str, Any], report: ImportReport) -> Parsed
         start,
         end,
         late_fee,
+        leasing.Opening(
+            current_month_paid=month_paid, previous_balance=previous, previous_due_on=previous_due
+        ),
     )
+    try:
+        leasing.check_opening(parsed.terms, parsed.opening, today)
+    except leasing.OpeningError as problem:
+        key = "month_paid" if problem.field == "current_month_paid" else "previous_balance"
+        if problem.code == "invalid_date":
+            key = "previous_due_on"
+        error(key, problem.message)
+        return None
+    return parsed
 
 
-def validate_import(db: Session, org_id: uuid.UUID, content: bytes) -> ImportReport:
+def validate_import(db: Session, org: Organization, content: bytes) -> ImportReport:
+    today = local_today(org.timezone)
     report = ImportReport()
     rows, missing = read_rows(content)
     if missing:
@@ -311,137 +373,136 @@ def validate_import(db: Session, org_id: uuid.UUID, content: bytes) -> ImportRep
         return report
     report.rows_total = len(rows)
     for number, raw in rows:
-        parsed = _parse_row(number, raw, report)
+        parsed = _parse_row(number, raw, report, today)
         if parsed is not None:
             report.rows.append(parsed)
 
-    # Each unit at most once in the file, and only if it has no active lease already.
-    seen: dict[tuple[str, str], int] = {}
-    buildings = {
-        _norm(b.name): b
-        for b in db.scalars(select(Building).where(Building.organization_id == org_id))
-    }
-    for row in report.rows:
-        key = (_norm(row.building or ""), _norm(row.unit))
-        if key in seen:
-            report.errors.append(
-                RowIssue(
-                    row.row, TITLES["unit"], f"Este apartamento ya aparece en la fila {seen[key]}."
-                )
-            )
-            continue
-        seen[key] = row.row
-        building = buildings.get(key[0]) if row.building else None
-        if row.building and building is None:
-            continue
-        unit = db.scalar(
-            select(Unit).where(
-                Unit.organization_id == org_id,
-                Unit.building_id == building.id if building else Unit.building_id.is_(None),
-                Unit.code == row.unit,
-            )
-        )
-        if unit is not None and db.scalar(
-            select(Lease.id).where(Lease.unit_id == unit.id, Lease.is_active)
-        ):
-            report.errors.append(
-                RowIssue(row.row, TITLES["unit"], "Este apartamento ya tiene un contrato activo.")
-            )
+    _check_against_the_app(db, org, report)
     report.errors.sort(key=lambda e: (e.row, e.column or ""))
     return report
 
 
-def apply_import(db: Session, org_id: uuid.UUID, report: ImportReport, user_id: uuid.UUID) -> None:
-    """Write a report without errors. The caller commits."""
+def _properties(db: Session, org: Organization) -> dict[str, Building]:
+    """By normalized name. Locked, in a fixed order: whoever adds a unit waits for the import."""
+    rows = db.scalars(
+        select(Building)
+        .where(Building.organization_id == org.id)
+        .order_by(Building.id)
+        .with_for_update()
+    )
+    return {_norm(b.name): b for b in rows}
+
+
+def _units(db: Session, org: Organization) -> dict[tuple[uuid.UUID, str], Unit]:
+    rows = db.scalars(select(Unit).where(Unit.organization_id == org.id))
+    return {(u.building_id, _norm(u.code)): u for u in rows}
+
+
+def _unit_code(row: ParsedRow, type_: PropertyType) -> str:
+    return SINGLE_HOUSE_UNIT_CODE if type_ == PropertyType.SINGLE_HOUSE else row.unit
+
+
+def _check_against_the_app(db: Session, org: Organization, report: ImportReport) -> None:
+    """Each property with one type, and each unit once in the file and vacant in the app."""
+
+    def error(row: ParsedRow, key: str, message: str) -> None:
+        report.errors.append(RowIssue(row.row, TITLES[key], message))
+
+    existing = _properties(db, org)
+    units = _units(db, org)
+    occupied = set(
+        db.scalars(select(Lease.unit_id).where(Lease.organization_id == org.id, Lease.is_active))
+    )
+    types = {name: building.type for name, building in existing.items()}
+    for row in report.rows:
+        if row.type is not None:
+            types.setdefault(_norm(row.building), row.type)
+    seen: dict[tuple[str, str], int] = {}
+    for row in report.rows:
+        name = _norm(row.building)
+        building = existing.get(name)
+        if building is not None and building.archived_at is not None:
+            error(row, "building", f"{building.name} está archivada. Restáurala primero.")
+            continue
+        type_ = types.get(name)
+        if type_ is None:
+            error(row, "type", "Propiedad nueva: escribe Apartamentos, Casas o Casa individual.")
+            continue
+        if row.type is not None and row.type != type_:
+            where = "en la app" if building is not None else "en otra fila"
+            error(row, "type", f"Esta propiedad está {where} como {TYPE_NAMES[type_]}.")
+            continue
+        if type_ != PropertyType.SINGLE_HOUSE and not row.unit:
+            error(row, "unit", "Falta este dato.")
+            continue
+        code = _norm(_unit_code(row, type_))
+        if (name, code) in seen:
+            error(row, "unit", f"Esta unidad ya aparece en la fila {seen[name, code]}.")
+            continue
+        seen[name, code] = row.row
+        if building is None:
+            continue
+        unit = units.get((building.id, code))
+        if type_ == PropertyType.SINGLE_HOUSE:  # its only unit, whatever its code
+            unit = next((u for (b, _), u in units.items() if b == building.id), None)
+        if unit is not None and unit.id in occupied:
+            error(row, "unit", "Esta unidad ya tiene un inquilino.")
+
+
+def apply_import(db: Session, org: Organization, report: ImportReport, user_id: uuid.UUID) -> None:
+    """Write a report without errors. The caller commits, or rolls back if anything changed
+    since it was checked (``PropertyError``, ``UnitOccupiedError``)."""
     assert not report.errors
-    now = utc_now()
-    buildings = {
-        _norm(b.name): b
-        for b in db.scalars(select(Building).where(Building.organization_id == org_id))
-    }
-    tenants = {
-        t.phone: t for t in db.scalars(select(Tenant).where(Tenant.organization_id == org_id))
+    existing = _properties(db, org)
+    units = _units(db, org)
+    first: dict[str, ParsedRow] = {}
+    types: dict[str, PropertyType] = {}
+    for row in report.rows:
+        name = _norm(row.building)
+        first.setdefault(name, row)
+        if row.type is not None:
+            types.setdefault(name, row.type)
+        if first[name].address is None:
+            first[name].address = row.address
+    for name, row in first.items():
+        if name in existing:
+            continue
+        building = property_service.create_property(
+            db,
+            org.id,
+            name=row.building,
+            type_=types[name],
+            address=row.address,
+            user_id=user_id,
+        )
+        existing[name] = building
+        report.created["properties"] += 1
+        if building.type == PropertyType.SINGLE_HOUSE:
+            report.created["units"] += 1
+    singles = {
+        u.building_id: u for u in db.scalars(select(Unit).where(Unit.organization_id == org.id))
     }
     for row in report.rows:
-        building = None
-        if row.building:
-            building = buildings.get(_norm(row.building))
-            if building is None:
-                building = Building(organization_id=org_id, name=row.building)
-                db.add(building)
-                db.flush()
-                buildings[_norm(row.building)] = building
-                report.created["buildings"] += 1
-        unit = db.scalar(
-            select(Unit).where(
-                Unit.organization_id == org_id,
-                Unit.building_id == building.id if building else Unit.building_id.is_(None),
-                Unit.code == row.unit,
-            )
+        building = existing[_norm(row.building)]
+        if building.type == PropertyType.SINGLE_HOUSE:
+            unit = singles[building.id]
+        else:
+            key = (building.id, _norm(row.unit))
+            if key not in units:
+                units[key] = property_service.add_unit(db, building, row.unit, None, user_id)
+                report.created["units"] += 1
+            unit = units[key]
+        tenant, is_new = leasing.find_or_create_tenant(
+            db,
+            org.id,
+            full_name=row.tenant_name,
+            phone=row.phone,
+            email=row.email,
+            user_id=user_id,
         )
-        if unit is None:
-            unit = Unit(
-                organization_id=org_id,
-                building_id=building.id if building else None,
-                code=row.unit,
-                address=row.address,
-            )
-            db.add(unit)
-            db.flush()
-            report.created["units"] += 1
-        tenant = tenants.get(row.phone)
-        if tenant is None:
-            tenant = Tenant(
-                organization_id=org_id, full_name=row.tenant_name, phone=row.phone, email=row.email
-            )
-            db.add(tenant)
-            db.flush()
-            tenants[row.phone] = tenant
-            report.created["tenants"] += 1
-        lease = Lease(
-            organization_id=org_id,
-            unit_id=unit.id,
-            tenant_id=tenant.id,
-            rent_amount=row.rent,
-            due_day=row.due_day,
-            deposit_amount=row.deposit,
-            late_fee_agreed=row.late_fee_agreed,
-            start_date=row.start_date,
-            end_date=row.end_date,
-            is_active=True,
+        report.created["tenants"] += is_new
+        leasing.open_lease(
+            db, org, unit, tenant, row.terms, row.opening, user_id=user_id, source="excel_import"
         )
-        db.add(lease)
-        db.flush()
-        db.add(
-            ConsentRecord(
-                organization_id=org_id,
-                lease_id=lease.id,
-                tenant_id=tenant.id,
-                method=ConsentMethod.CONTRACT_CLAUSE,
-                evidence=DEFAULT_CONSENT_EVIDENCE,
-                granted_at=now,
-            )
-        )
-        db.flush()
         report.created["leases"] += 1
-        record_event(
-            db,
-            org_id,
-            "lease.created",
-            lease=lease,
-            user_id=user_id,
-            source="excel_import",
-            rent=lease.rent_amount,
-            due_day=lease.due_day,
-        )
-        record_event(
-            db,
-            org_id,
-            "consent.granted",
-            lease=lease,
-            user_id=user_id,
-            method=ConsentMethod.CONTRACT_CLAUSE.value,
-            source="excel_import",
-        )
-        send_welcome(db, lease, user_id)
-    record_event(db, org_id, "import.completed", user_id=user_id, **report.created)
+    record_event(db, org.id, "import.completed", user_id=user_id, **report.created)

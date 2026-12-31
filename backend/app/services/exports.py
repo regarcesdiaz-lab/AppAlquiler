@@ -16,6 +16,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
+from app.domain.property_types import PropertyType
 from app.models.enums import PaymentMethod, PaymentSource, PaymentStatus
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -36,11 +37,14 @@ PAYMENT_METHOD_ES = {
     PaymentMethod.DEPOSIT: "Depósito",
     PaymentMethod.OTHER: "Otro",
 }
+# Instead of a date and a method nobody knows.
+BEFORE_APP_TEXT = "Pagado antes de usar la app"
 PAYMENT_SOURCE_ES = {
     PaymentSource.WHATSAPP_RECEIPT: "Comprobante por WhatsApp",
     PaymentSource.OWNER_RECORDED: "Registrado por ti",
     PaymentSource.CARD_LINK: "Enlace de pago",
     PaymentSource.OWNER_UPLOAD: "Comprobante subido por ti",
+    PaymentSource.BEFORE_APP: BEFORE_APP_TEXT,
 }
 
 
@@ -70,9 +74,9 @@ def _to_bytes(workbook: Workbook) -> bytes:
 
 @dataclass(frozen=True)
 class PaymentRow:
-    paid_on: dt.date
+    paid_on: dt.date | None
     tenant_name: str
-    building_name: str | None
+    building_name: str
     unit_code: str
     amount: Decimal
     status: PaymentStatus
@@ -92,8 +96,8 @@ def payments_workbook(rows: Iterable[PaymentRow], zone: ZoneInfo) -> bytes:
         [
             "Fecha de pago",
             "Inquilino",
-            "Edificio",
-            "Apartamento",
+            "Propiedad",
+            "Unidad",
             "Monto",
             "Estado",
             "Método",
@@ -109,7 +113,7 @@ def payments_workbook(rows: Iterable[PaymentRow], zone: ZoneInfo) -> bytes:
         )
         sheet.append(
             [
-                row.paid_on,
+                row.paid_on or BEFORE_APP_TEXT,
                 safe_cell_text(row.tenant_name),
                 safe_cell_text(row.building_name),
                 safe_cell_text(row.unit_code),
@@ -133,8 +137,9 @@ def payments_workbook(rows: Iterable[PaymentRow], zone: ZoneInfo) -> bytes:
 # -- import template ---------------------------------------------------------------------------
 
 IMPORT_COLUMNS: list[tuple[str, str]] = [
-    ("building", "Edificio"),
-    ("unit", "Apartamento"),
+    ("building", "Propiedad"),
+    ("type", "Tipo de propiedad"),
+    ("unit", "Unidad"),
     ("address", "Dirección"),
     ("tenant_name", "Inquilino"),
     ("phone", "Teléfono"),
@@ -146,16 +151,30 @@ IMPORT_COLUMNS: list[tuple[str, str]] = [
     ("end_date", "Fecha de fin"),
     ("late_fee_agreed", "¿Pacta mora?"),
     ("consent", "Consentimiento WhatsApp"),
+    ("month_paid", "¿Este mes está pagado?"),
+    ("previous_balance", "Debe de antes"),
+    ("previous_due_on", "Debe desde"),
 ]
+# Titles of older templates, still accepted.
+IMPORT_ALIASES = {"Edificio": "building", "Apartamento": "unit"}
+TYPE_WORDS = {
+    "Apartamentos": PropertyType.APARTMENTS,
+    "Casas": PropertyType.HOUSES,
+    "Casa individual": PropertyType.SINGLE_HOUSE,
+}
 TEMPLATE_SHEET = "Contratos"
 
 _INSTRUCTIONS = [
     "Cómo llenar la plantilla",
     "",
     "Una fila por contrato activo. No cambies los encabezados de la hoja Contratos.",
-    "Obligatorios: Apartamento, Inquilino, Teléfono, Renta, Día de pago, Fecha de inicio, "
-    "¿Pacta mora? y Consentimiento WhatsApp.",
-    "Edificio: déjalo vacío si el apartamento no pertenece a un edificio.",
+    "Obligatorios: Propiedad, Unidad, Inquilino, Teléfono, Renta, Día de pago, Fecha de inicio, "
+    "¿Pacta mora?, Consentimiento WhatsApp y ¿Este mes está pagado?",
+    "Propiedad: el nombre del residencial o de la casa. Repítelo en cada una de sus filas.",
+    "Tipo de propiedad: Apartamentos, Casas o Casa individual. Si la propiedad ya está en la app, "
+    "puedes dejarlo vacío.",
+    "Unidad: el número o nombre, por ejemplo 1A. En una casa individual, déjala vacía.",
+    "Dirección: la de la propiedad.",
     "Teléfono: 809-555-0101 o +1 809 555 0101.",
     "Renta y Depósito: solo el número, sin RD$ (ejemplo: 25000).",
     "Día de pago: del 1 al 31. Si el mes es más corto, se cobra el último día.",
@@ -163,6 +182,12 @@ _INSTRUCTIONS = [
     "¿Pacta mora?: Sí si el contrato dice que se cobra mora por atraso; si no, No.",
     "Consentimiento WhatsApp: escribe Sí solo si el contrato incluye la cláusula en la que el "
     "inquilino acepta recibir mensajes por WhatsApp. Es obligatorio para importar.",
+    "Contratos de años anteriores o ya vencidos: pon sus fechas reales. La app cobra desde este "
+    "mes, nunca hacia atrás.",
+    "¿Este mes está pagado?: Sí o No. Si el contrato todavía no empieza, escribe No.",
+    "Debe de antes: lo que te debe de meses anteriores, sin contar este mes. Vacío si no debe.",
+    "Debe desde: la fecha en que venció esa deuda. Si la dejas vacía, usamos el día de pago del "
+    "mes pasado.",
     "Si una fila tiene un error, no se importa nada y te decimos qué corregir.",
 ]
 
@@ -175,6 +200,7 @@ def import_template_workbook() -> bytes:
     sheet.append(
         [
             "Residencial Las Palmas",
+            "Apartamentos",
             "1A",
             "Calle Las Palmas 12, Naco",
             "María Fernández",
@@ -187,11 +213,14 @@ def import_template_workbook() -> bytes:
             dt.date(2026, 12, 31),
             "Sí",
             "Sí",
+            "Sí",
+            None,
+            None,
         ]
     )
-    sheet.cell(2, 10).number_format = DATE_FORMAT
     sheet.cell(2, 11).number_format = DATE_FORMAT
-    _autosize(sheet, [24, 12, 30, 24, 16, 24, 12, 11, 12, 15, 15, 13, 24])
+    sheet.cell(2, 12).number_format = DATE_FORMAT
+    _autosize(sheet, [24, 18, 12, 30, 24, 16, 24, 12, 11, 12, 15, 15, 13, 24, 24, 15, 13])
     help_sheet = workbook.create_sheet("Instrucciones")
     for line in _INSTRUCTIONS:
         help_sheet.append([safe_cell_text(line)])

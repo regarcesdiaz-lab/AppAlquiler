@@ -16,7 +16,7 @@ from app.models import AssistantProfile, ConsentRecord, Message, TimelineEvent
 from app.models.enums import AssistantTone, MessageContentType, MessageStatus
 from app.services.messaging import apply_status, send_welcome
 from tests.api_utils import Owner, lease_payload, make_owner, make_portfolio, ok
-from tests.factories import add, make_rule_set, make_unit
+from tests.factories import add, make_building, make_rule_set, make_unit
 from tests.whatsapp_utils import inbound, outbound
 
 pytestmark = pytest.mark.usefixtures("full_automation")
@@ -38,7 +38,8 @@ def owner_with_assistant(db: Session, tone: AssistantTone = AssistantTone.CORDIA
 
 
 def create_lease(client: TestClient, db: Session, owner: Owner) -> str:
-    unit = make_unit(db, owner.org, code="3B")
+    building = make_building(db, owner.org, name="Torre Sol")
+    unit = make_unit(db, owner.org, code="3B", building_id=building.id)
     body = ok(client, "POST", "/v1/leases", owner.headers, json=lease_payload(unit.id)).json()
     return body["lease"]["id"]
 
@@ -62,7 +63,7 @@ def test_new_lease_gets_the_welcome_template_with_the_assistant_name(
     assert message.content_type == MessageContentType.TEMPLATE
     assert message.template == "bienvenida_tu"
     assert message.body.startswith("Hola, José. Soy Lucía, asistente de ")
-    assert "para el alquiler de Apto 3B." in message.body
+    assert "para el alquiler de Apto 3B, Torre Sol." in message.body
     (sent,) = outbound(whatsapp, NEW_TENANT_PHONE)
     assert sent["content"]["name"] == "bienvenida_tu"
     assert sent["content"]["params"]["asistente"] == "Lucía"

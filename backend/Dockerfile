@@ -13,6 +13,12 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
+# WeasyPrint (PDF reports) needs Pango. The font is ours: app/assets/fonts.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # --locked: install exactly what uv.lock pins; fail if it is out of date with pyproject.toml.

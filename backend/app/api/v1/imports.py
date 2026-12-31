@@ -5,7 +5,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app.api.deps import CurrentAuth, DbSession
-from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error
+from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict
+from app.models import Organization
 from app.services.exports import XLSX_MEDIA_TYPE, import_template_workbook
 from app.services.imports import (
     MAX_FILE_BYTES,
@@ -13,6 +14,8 @@ from app.services.imports import (
     apply_import,
     validate_import,
 )
+from app.services.leasing import UnitOccupiedError
+from app.services.properties import PropertyError
 
 router = APIRouter(prefix="/imports", tags=["imports"], responses=COMMON_RESPONSES)
 
@@ -25,7 +28,7 @@ class ImportIssue(BaseModel):
 
 
 class ImportCounts(BaseModel):
-    buildings: int
+    properties: int
     units: int
     tenants: int
     leases: int
@@ -60,7 +63,11 @@ def download_template(auth: CurrentAuth) -> Response:
     "",
     response_model=ImportResult,
     operation_id="importLeases",
-    responses={413: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+    responses={
+        409: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
 )
 def import_leases(
     file: UploadFile, auth: CurrentAuth, db: DbSession, dry_run: bool = True
@@ -75,15 +82,23 @@ def import_leases(
             "file_too_large",
             "El archivo pasa de 2 MB. Divídelo en partes.",
         )
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
     try:
-        report = validate_import(db, auth.org_id, content)
+        report = validate_import(db, org, content)
     except UnreadableFileError:
         raise api_error(
             422, "unreadable_file", "No pudimos leer el archivo. Usa la plantilla en .xlsx."
         ) from None
     imported = False
     if not report.errors and not dry_run:
-        apply_import(db, auth.org_id, report, auth.user.id)
+        try:
+            apply_import(db, org, report, auth.user.id)
+        except (PropertyError, UnitOccupiedError):  # changed since it was checked
+            db.rollback()
+            raise conflict(
+                "import_conflict", "Algo cambió mientras importábamos. Intenta otra vez."
+            ) from None
         db.commit()
         imported = True
     return ImportResult(

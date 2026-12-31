@@ -84,6 +84,7 @@ def load_page(db: Session, to: Recipient) -> PortalPage:
             Payment.organization_id == to.org.id,
             Payment.lease_id == lease.id,
             Payment.status == PaymentStatus.CONFIRMED,
+            Payment.paid_on.is_not(None),  # not the month paid before using the app
         )
         .order_by(Payment.paid_on.desc(), Payment.created_at.desc())
         .limit(PAYMENTS_SHOWN)

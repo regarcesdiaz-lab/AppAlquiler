@@ -185,3 +185,81 @@ def test_0006_keeps_the_cash_payments_and_retires_the_old_notices() -> None:
     finally:
         engine.dispose()
         drop_database(url_str)
+
+
+def test_0007_gives_every_unit_a_property_and_keeps_every_balance() -> None:
+    base_url = make_url(get_settings().TEST_DATABASE_URL)
+    url = base_url.set(database=f"{base_url.database}_data_{uuid.uuid4().hex[:8]}")
+    url_str = url.render_as_string(hide_password=False)
+    ensure_database_exists(url_str)
+    engine = make_engine(url_str)
+    names = ("org", "user", "tower", "row", "home", "t1", "h1", "h2", "c1", "loose", "house")
+    ids = {k: uuid.uuid4() for k in (*names, "tenant", "lease", "new_lease", "before")}
+    balance = text("SELECT sum(amount) FROM ledger_entries")
+    units = text(
+        "SELECT b.name, b.type, b.address, u.code FROM units u"
+        " JOIN buildings b ON b.id = u.building_id ORDER BY b.name, u.code"
+    )
+    expected = [
+        ("Apto 2B", "apartments", None, "2B"),
+        ("Casa Naco", "houses", None, "Casa 1"),
+        ("Casa Naco", "houses", None, "Casa 2"),
+        ("Casa Naco (2)", "single_house", "Calle 5", "Casa"),
+        ("Mi casa", "single_house", None, "Casa"),
+        ("Torre", "apartments", None, "1A"),
+    ]
+
+    def run(*statements: str) -> None:
+        with engine.begin() as conn:
+            for statement in statements:
+                conn.execute(text(statement), ids)
+
+    try:
+        config = alembic_config(url_str)
+        command.upgrade(config, "0006")
+        run(
+            "INSERT INTO organizations (id, name) VALUES (:org, 'Vieja')",
+            "INSERT INTO users (id, organization_id, email, full_name, role)"
+            " VALUES (:user, :org, 'a@example.com', 'Ana', 'owner')",
+            "INSERT INTO buildings (id, organization_id, name) VALUES (:tower, :org, 'Torre'),"
+            " (:row, :org, 'Casa Naco'), (:home, :org, 'Mi casa')",
+            "INSERT INTO units (id, organization_id, building_id, code, address) VALUES"
+            " (:t1, :org, :tower, '1A', NULL), (:h1, :org, :row, 'Casa 1', NULL),"
+            " (:h2, :org, :row, 'Casa 2', NULL), (:c1, :org, :home, 'Casa', NULL),"
+            " (:loose, :org, NULL, '2B', NULL), (:house, :org, NULL, 'Casa Naco', 'Calle 5')",
+            "INSERT INTO tenants (id, organization_id, full_name, phone)"
+            " VALUES (:tenant, :org, 'Luis', '+18095550101')",
+            "INSERT INTO leases (id, organization_id, unit_id, tenant_id, rent_amount, due_day,"
+            " deposit_amount, start_date, created_at) VALUES (:lease, :org, :t1, :tenant, 25000,"
+            " 1, 0, '2024-01-01', '2026-10-01 02:00+00'),"
+            " (:new_lease, :org, :loose, :tenant, 100, 1, 0, '2024-01-01', '2026-10-01 02:00+00')",
+            "INSERT INTO ledger_entries (organization_id, lease_id, type, amount, period) VALUES"
+            " (:org, :lease, 'charge', 25000, '2026-11'), (:org, :lease, 'charge', 25000,"
+            " '2026-12'), (:org, :lease, 'adjustment', -10000, '2026-11')",
+        )
+        for _ in range(2):  # applied, undone and applied again
+            command.upgrade(config, "0007")
+            with engine.connect() as conn:
+                assert [tuple(r) for r in conn.execute(units)] == expected
+                assert conn.execute(balance).scalar() == 40_000
+                billed = conn.execute(text("SELECT rent_amount, billed_from FROM leases")).all()
+                # From the first charge; without any, from the (local) month it was added.
+                assert {int(rent): month for rent, month in billed} == {
+                    25_000: "2026-11",
+                    100: "2026-09",
+                }
+            run(
+                "INSERT INTO payments (id, organization_id, lease_id, amount, status, source,"
+                " confirmed_by_user_id, confirmed_at) VALUES (:before, :org, :lease, 100,"
+                " 'confirmed', 'before_app', :user, '2026-12-02 02:00+00')"
+                " ON CONFLICT DO NOTHING"
+            )
+            command.downgrade(config, "0006")
+            with engine.connect() as conn:
+                assert conn.execute(balance).scalar() == 40_000
+                row = conn.execute(text("SELECT source, method, paid_on FROM payments")).one()
+                assert tuple(row)[:2] == ("owner_recorded", "other") and row.paid_on
+        command.upgrade(config, "head")
+    finally:
+        engine.dispose()
+        drop_database(url_str)

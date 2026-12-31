@@ -71,8 +71,9 @@ docker compose exec api alembic upgrade head                           # aplicar
 docker compose exec api alembic revision --autogenerate -m "mensaje"   # crear una nueva
 docker compose exec api alembic downgrade -1                           # deshacer la última
 
-# Datos demo (1 organización, 2 edificios, 7 apartamentos, 6 inquilinos: al día, pago parcial,
-# fecha acordada para hoy, contrato por terminar y atrasado; un pago anulado y archivos reales)
+# Datos demo (1 organización; 2 residenciales de apartamentos, 1 de casas y 1 casa individual;
+# 8 inquilinos: al día, pago parcial, fecha acordada para hoy, contrato por terminar, atrasado y
+# uno con balance anterior; 1 inquilino anterior, un pago anulado y archivos reales)
 # Entrar con carmen.demo@example.com / demo-alquiler-2026 (solo desarrollo)
 docker compose exec api python -m scripts.seed_demo           # crearlos
 docker compose exec api python -m scripts.seed_demo --reset   # borrarlos y volver a crearlos
@@ -117,6 +118,13 @@ El inquilino habla con el dueño por el **WhatsApp del dueño**. La app prepara 
 - **Fotos y documentos**: `POST` y `GET /v1/leases/{id}/attachments`. Nunca crean un pago ni cambian el balance.
 - **Dejar de recibir avisos y volver**: `POST /v1/leases/{id}/opt-out` y `…/opt-in`.
 - **Estados**: Atrasado, Pendiente, Al día y Vacío, con su detalle. Los traduce una sola función, `app/domain/visible_status.py`.
+- **Propiedades**: `/v1/properties`. Tres tipos: `apartments`, `houses` y `single_house`. La casa individual crea su única unidad y no acepta otra. Una propiedad con historial no se borra: se archiva (`…/archive`) si no tiene inquilinos.
+- **Agregar inquilino**: `POST /v1/properties/{id}/tenants`, sobre una unidad vacía o una nueva. Pregunta si este mes ya está pagado y si debe algo de antes. Sin fecha, el pago dice "Pagado antes de usar la app".
+- **Cargo mensual**: la tarea `post_rent_charges` corre a las 00:05 y al arrancar el worker. Cobra desde el mes en que se agregó al inquilino hasta que se desvincula, aunque el contrato haya vencido. Si faltó varios días, se pone al día; correrla dos veces no repite nada.
+- **Ajustar balance**: `POST /v1/leases/{id}/adjustments`, con motivo e `Idempotency-Key`. No cuenta como cobrado.
+- **Desvincular**: `GET /v1/leases/{id}/unlink?moved_out_on=` muestra lo que falta y `POST` lo hace. Con deuda responde 409 `balance_owed`; con saldo a favor, 409 `credit_in_favour`, y se continúa con `confirm: true`. El mes de salida cuenta completo. Si la salida es pasada, los cargos posteriores se cancelan con un movimiento contrario.
+- **Inquilinos anteriores**: su deuda sale en su propia línea y no cambia el estado de la propiedad. Anular un pago de un contrato terminado avisa antes con 409 `lease_ended_debt`.
+- **Cobros**: `GET /v1/collections/summary?month=AAAA-MM` y `GET /v1/collections/report.pdf`, con `property_id` opcional. "Cobrado" es lo que cubrió la renta del mes; "Recibido", los pagos con fecha de ese mes, para compararlo con el banco.
 - **Inicio**: `GET /v1/home` devuelve `today` con los avisos por enviar, las fechas acordadas de hoy, los contratos que terminan en 30 días o menos y los atrasos largos.
 - **Datos que van en los avisos**: crear, cambiar o borrar una cuenta bancaria y cambiar el teléfono piden la contraseña (`current_password`) o haber entrado en los últimos 15 minutos. En el primer ingreso no se pide.
 
@@ -129,6 +137,9 @@ El inquilino habla con el dueño por el **WhatsApp del dueño**. La app prepara 
 3. En "Registrar pago y fecha acordada", registra una parte. El monto del aviso se actualiza solo.
 4. Anula ese pago con un motivo. El balance vuelve a ser el de antes.
 5. Acuerda una fecha. Pedro pasa a "Pendiente · acordó pagar…" y el aviso listo se cancela.
+6. En "Ajustar balance y desvincular" de María, toca "Ver lo que falta" y luego "Desvincular". Con Pedro no te deja: ajusta primero su balance con un motivo.
+7. En "Propiedades", abre Torre Mirador. Anula un pago de Miguel Rosario, que ya se fue: avisa antes, y después sale "1 inquilino anterior debe RD$26,000".
+8. "Generar reporte" abre el PDF del mes.
 
 **Textos**: están en `backend/app/channels/whatsapp/whatsapp_templates.toml`, en tú y usted. Los que envía el dueño son `tu_asistido` y `usted_asistido`. Se validan al cargar: no pueden mencionar el portal, el asistente, ni pedir MENÚ, BAJA o ALTA.
 
@@ -293,7 +304,9 @@ Remove-Item "$env:TEMP\uupm" -Recurse -Force
 - **Fase de la app**: guardar los tokens en `expo-secure-store` y hacer **un solo** refresh a la vez (dos refresh en paralelo con el mismo token se toman como robo y cierran la sesión). En web, guardar el token CSRF solo en memoria.
 - **Fase de la app**: configurar universal links (iOS) y app links (Android) para `PANEL_URL/auth/magic`, así el enlace mágico abre la app instalada.
 - **Fase 10 (pantallas del dueño)**: Inicio con `today`, "Recordar ahora", "Registrar pago" y "Anular pago", fecha acordada, "WhatsApp y QR", "Fotos y documentos", "No quiere recibir avisos" y "Me pidió volver a recibirlos", y el teléfono de contacto en Ajustes. La API ya está. [docs/mockups/fase-4b.md](docs/mockups/fase-4b.md) quedó superado en parte; lo dice arriba.
-- **Fase 4E (terminar contrato)**: decidir qué pasa al anular un pago de un contrato ya terminado, para que no quede una deuda que nadie ve.
+- **Fase 10 (pantallas del dueño)**: también Propiedades, "Agregar inquilino" con sus dos preguntas, "Ajustar balance", "Desvincular", "Inquilinos anteriores", Cobros y "Generar reporte". La exportación a Excel sigue en la API, pero sale de la pantalla.
+- **Fase 5 (mora y avisos)**: reutilizar la tarea diaria `post_rent_charges` (`app/services/charges.py`) y solo agregarle la mora y los avisos. Nunca a contratos terminados.
+- **Fase 7 (recibos)**: un pago "Pagado antes de usar la app" (`before_app`) no genera recibo automático.
 - **Fase 5 (mora)**: decidir si la mora se detiene mientras hay una fecha acordada vigente. Hoy `late_fee` no mira los acuerdos.
 - **Fase 7 (fecha acordada)**: marcar el acuerdo como incumplido cuando pasa sin pago y reanudar la secuencia de avisos. Hoy el estado visible ya vuelve a Atrasado, pero el acuerdo sigue activo en la base. Lo mismo si el inquilino paga todo después de la fecha.
 - **Automatización (ver comprobantes)**: falta una ruta para que el dueño **abra el archivo** de un comprobante que llegó por mensaje (`messages.media_key` y `payments.file_key`). Los que sube el dueño ya se abren desde "Fotos y documentos".
@@ -308,7 +321,7 @@ Remove-Item "$env:TEMP\uupm" -Recurse -Force
 - **Fase de almacenamiento**: backend S3 en `app/services/storage.py` (hoy solo disco local). Al eliminar la cuenta ya se borra la carpeta `org/<id>/`; los documentos y fotos que se agreguen deben guardarse bajo ese mismo prefijo.
 - **Producción**: proveedor de correo real (hoy solo `console`, que se niega a correr en producción); correr uvicorn con `--proxy-headers` detrás del proxy para que los límites por IP vean la IP real; definir `SECRET_KEY`, `PANEL_URL` y `CORS_ORIGINS` (y `PORTAL_LINK_KEY` y `PORTAL_URL` solo si el portal está encendido).
 - **Cada noviembre**: agregar los feriados del año siguiente en `backend/app/domain/data/holidays_do.toml` cuando el Ministerio de Trabajo publique el calendario. `tests/test_holidays.py` falla si faltan.
-- **Fase de agentes (cobranza)**: conectar el dominio a los trabajos programados: cargo mensual (`ledger.rent_charges_through`), mora diaria (`late_fee_for_charge` + `late_fee_to_post`), secuencia de recordatorios (`reminders.reminder_template` elige el texto por el estado visible; el paso solo dice cuándo) + `messaging.send`, que ya valida y programa fuera de horario y pendientes al propietario (`escalation`).
+- **Fase de agentes (cobranza)**: conectar el dominio a la tarea diaria, que ya pone el cargo mensual: mora diaria (`late_fee_for_charge` + `late_fee_to_post`), secuencia de recordatorios (`reminders.reminder_template` elige el texto por el estado visible; el paso solo dice cuándo) + `messaging.send`, que ya valida y programa fuera de horario y pendientes al propietario (`escalation`).
 - **Fase de conciliación**: leer el comprobante con IA y reemplazar el pendiente "envió un comprobante" (`receipt_to_review`) por `payment_to_confirm` con el pago en `reported` (`payments.report_payment`), venga de WhatsApp o del portal. El archivo ya llega validado por contenido y guardado en `messages.media_key`.
 - **Fase 7 (recibos)**: subir el PDF con `LiveWhatsAppChannel.upload_media` y enviarlo como encabezado de la plantilla `recibo_enviado`.
 - **Fase 8**: asistente del propietario en `app/agents/owner_assistant.py`. El enrutador ya reconoce al propietario por `users.whatsapp_phone` y guarda sus mensajes; hoy responde un texto temporal.

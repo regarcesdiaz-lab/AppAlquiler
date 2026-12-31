@@ -61,6 +61,11 @@ class VisibleStatus:
 VACANT = VisibleStatus(VisibleState.VACANT)
 
 
+def most_urgent(statuses: Iterable[VisibleStatus]) -> VisibleState:
+    """The state of a property: its most urgent unit's. Vacant only when every unit is."""
+    return min((s.state for s in statuses), key=_RANK.__getitem__, default=VisibleState.VACANT)
+
+
 def visible_status(data: StatusInput, today: dt.date) -> VisibleStatus:
     engine = tenant_status(replace(data, has_reported_payment=False), today)
     if engine.state == TenantState.VACANT:

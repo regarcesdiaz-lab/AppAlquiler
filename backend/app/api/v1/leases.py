@@ -9,7 +9,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Form, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select, tuple_
-from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import (
     AUTOMATION_ONLY,
@@ -22,11 +21,11 @@ from app.api.deps import (
 )
 from app.api.errors import COMMON_RESPONSES, ErrorResponse, api_error, conflict
 from app.api.v1.attachments import file_rejected
-from app.api.v1.properties import phone_warnings
+from app.api.v1.properties import deposit_warnings, new_tenant, open_lease
 from app.core.timezone import local_today, utc_now
-from app.domain.deposit import deposit_warning
 from app.domain.formatting import format_day_month
 from app.domain.media import MAX_RECEIPT_BYTES
+from app.domain.property_types import unit_name
 from app.models import (
     Building,
     ConsentRecord,
@@ -40,7 +39,7 @@ from app.models import (
     TimelineEvent,
     Unit,
 )
-from app.models.enums import ActorType, ConsentMethod, InboxItemStatus
+from app.models.enums import ActorType, InboxItemStatus
 from app.schemas.common import ApiWarning, PositiveMoney
 from app.schemas.notices import (
     NoticeOut,
@@ -49,20 +48,18 @@ from app.schemas.notices import (
     WhatsAppLinkOut,
 )
 from app.schemas.properties import (
-    DEFAULT_CONSENT_EVIDENCE,
     BalanceOut,
-    BuildingOut,
     ConsentOut,
     InboxItemOut,
     LeaseCreate,
     LeaseDetail,
-    LeaseEnd,
     LeaseOut,
     LeaseSummary,
     LeaseUpdate,
     LeaseWriteOut,
     PeriodBalanceOut,
     PromiseOut,
+    PropertyRef,
     PunctualityMonth,
     PunctualityOut,
     StatusOut,
@@ -76,22 +73,13 @@ from app.services import reminders as reminder_service
 from app.services.attachments import FileNotAcceptedError
 from app.services.contact_link import ContactPhoneMissingError, contact_link
 from app.services.lease_state import load_lease_state, load_lease_states, on_time_percent
-from app.services.messaging import recipient_for_lease, send_welcome, stop_lease_notices
+from app.services.messaging import recipient_for_lease
 from app.services.notices import find_notice, visible_items
 from app.services.timeline import record_event
 
 router = APIRouter(prefix="/leases", tags=["leases"], responses=COMMON_RESPONSES)
 CONFLICT = {409: {"model": ErrorResponse}}
 TIMELINE_PAGE_SIZE = 30
-
-
-def _deposit_warnings(lease: Lease) -> list[ApiWarning]:
-    warning = deposit_warning(lease.deposit_amount, lease.rent_amount)
-    if warning is None:
-        return []
-    return [
-        ApiWarning(code="deposit_above_legal_max", message=warning.message, field="deposit_amount")
-    ]
 
 
 def _check_rule_set(db: DbSession, rule_set_id: uuid.UUID | None, org_id: uuid.UUID) -> None:
@@ -112,7 +100,7 @@ def list_leases(
         select(Lease, Tenant, Unit, Building)
         .join(Tenant, Tenant.id == Lease.tenant_id)
         .join(Unit, Unit.id == Lease.unit_id)
-        .outerjoin(Building, Building.id == Unit.building_id)
+        .join(Building, Building.id == Unit.building_id)
         .where(Lease.organization_id == auth.org_id)
     )
     if active is not None:
@@ -135,8 +123,9 @@ def list_leases(
             tenant_name=tenant.full_name,
             tenant_phone=tenant.phone,
             unit_code=unit.code,
-            building_id=unit.building_id,
-            building_name=building.name if building else None,
+            unit_name=unit_name(building.type, building.name, unit.code),
+            building_id=building.id,
+            building_name=building.name,
         )
         for lease, tenant, unit, building in rows
     ]
@@ -151,84 +140,16 @@ def list_leases(
 )
 def create_lease(data: LeaseCreate, auth: CurrentAuth, db: DbSession) -> LeaseWriteOut:
     unit = get_owned(db, Unit, data.unit_id, auth.org_id)
-    _check_rule_set(db, data.rule_set_id, auth.org_id)
-    if db.scalar(select(Lease.id).where(Lease.unit_id == unit.id, Lease.is_active)):
-        raise conflict("unit_occupied", "Este apartamento ya tiene un contrato activo.")
+    org = db.get(Organization, auth.org_id)
+    assert org is not None
     warnings: list[ApiWarning] = []
     if data.tenant_id is not None:
         tenant = get_owned(db, Tenant, data.tenant_id, auth.org_id)
     else:
         assert data.tenant is not None
-        tenant = db.scalar(
-            select(Tenant).where(
-                Tenant.organization_id == auth.org_id, Tenant.phone == data.tenant.phone
-            )
-        )
-        if tenant is None:
-            tenant = Tenant(organization_id=auth.org_id, **data.tenant.model_dump())
-            db.add(tenant)
-            db.flush()
-            record_event(
-                db, auth.org_id, "tenant.created", user_id=auth.user.id, tenant_id=tenant.id
-            )
-        warnings += phone_warnings(tenant.phone, "tenant.phone")
-
-    lease = Lease(
-        organization_id=auth.org_id,
-        unit_id=unit.id,
-        tenant_id=tenant.id,
-        rule_set_id=data.rule_set_id,
-        rent_amount=data.rent_amount,
-        due_day=data.due_day,
-        deposit_amount=data.deposit_amount,
-        late_fee_agreed=data.late_fee_agreed,
-        start_date=data.start_date,
-        end_date=data.end_date,
-        is_active=True,
-    )
-    db.add(lease)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise conflict("unit_occupied", "Este apartamento ya tiene un contrato activo.") from None
-    now = utc_now()
-    db.add(
-        ConsentRecord(
-            organization_id=auth.org_id,
-            lease_id=lease.id,
-            tenant_id=tenant.id,
-            method=ConsentMethod.CONTRACT_CLAUSE,
-            evidence=data.consent_evidence or DEFAULT_CONSENT_EVIDENCE,
-            granted_at=now,
-        )
-    )
-    db.flush()
-    record_event(
-        db,
-        auth.org_id,
-        "lease.created",
-        lease=lease,
-        user_id=auth.user.id,
-        rent=lease.rent_amount,
-        due_day=lease.due_day,
-        deposit=lease.deposit_amount,
-        late_fee_agreed=lease.late_fee_agreed,
-    )
-    record_event(
-        db,
-        auth.org_id,
-        "consent.granted",
-        lease=lease,
-        user_id=auth.user.id,
-        method=ConsentMethod.CONTRACT_CLAUSE.value,
-    )
-    # Queued with the lease; the job is enqueued once this commit succeeds.
-    send_welcome(db, lease, auth.user.id)
-    db.commit()
-    return LeaseWriteOut(
-        lease=LeaseOut.model_validate(lease), warnings=warnings + _deposit_warnings(lease)
-    )
+        tenant, warnings = new_tenant(db, data.tenant, auth.org_id, auth.user.id)
+    created = open_lease(db, org, unit, tenant, data, auth.user.id)
+    return LeaseWriteOut(lease=created.lease, warnings=warnings + created.warnings)
 
 
 def _timeline_page(
@@ -263,7 +184,8 @@ def get_lease(lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> LeaseDet
     tenant = db.get(Tenant, lease.tenant_id)
     unit = db.get(Unit, lease.unit_id)
     assert tenant is not None and unit is not None
-    building = db.get(Building, unit.building_id) if unit.building_id else None
+    building = db.get(Building, unit.building_id)
+    assert building is not None
     state = load_lease_state(db, lease, local_today(org.timezone), org.timezone)
     months = state.punctuality()
     pending = db.scalar(
@@ -293,9 +215,8 @@ def get_lease(lease_id: uuid.UUID, auth: CurrentAuth, db: DbSession) -> LeaseDet
             address=unit.address,
             active_lease_id=lease.id if lease.is_active else None,
         ),
-        building=BuildingOut(id=building.id, name=building.name, address=building.address)
-        if building
-        else None,
+        unit_name=unit_name(building.type, building.name, unit.code),
+        building=PropertyRef.model_validate(building),
         status=StatusOut.of(state.visible),
         balance=BalanceOut(
             total=state.balance.total,
@@ -333,11 +254,18 @@ def get_lease_timeline(
     return _timeline_page(db, lease, cursor, limit)
 
 
-@router.patch("/{lease_id}", response_model=LeaseWriteOut, operation_id="updateLease")
+@router.patch(
+    "/{lease_id}",
+    response_model=LeaseWriteOut,
+    operation_id="updateLease",
+    responses=CONFLICT,
+)
 def update_lease(
     lease_id: uuid.UUID, data: LeaseUpdate, auth: CurrentAuth, db: DbSession
 ) -> LeaseWriteOut:
-    lease = get_owned(db, Lease, lease_id, auth.org_id)
+    lease = get_owned(db, Lease, lease_id, auth.org_id, for_update=True)
+    if not lease.is_active:
+        raise conflict("lease_inactive", "Este contrato ya terminó.")
     changes = data.model_dump(exclude_unset=True)
     if "rule_set_id" in changes:
         _check_rule_set(db, changes["rule_set_id"], auth.org_id)
@@ -359,28 +287,7 @@ def update_lease(
         changes={f: {"from": before[f], "to": getattr(lease, f)} for f in before},
     )
     db.commit()
-    return LeaseWriteOut(lease=LeaseOut.model_validate(lease), warnings=_deposit_warnings(lease))
-
-
-@router.post(
-    "/{lease_id}/end", response_model=LeaseOut, operation_id="endLease", responses=CONFLICT
-)
-def end_lease(lease_id: uuid.UUID, data: LeaseEnd, auth: CurrentAuth, db: DbSession) -> LeaseOut:
-    lease = get_owned(db, Lease, lease_id, auth.org_id)
-    if not lease.is_active:
-        raise conflict("lease_inactive", "Este contrato ya terminó.")
-    if data.end_date < lease.start_date:
-        raise api_error(422, "invalid_end_date", "La fecha de fin no puede ser antes del inicio.")
-    lease.is_active = False
-    lease.end_date = data.end_date
-    db.flush()
-    stop_lease_notices(db, lease, "lease_ended")
-    portal.revoke(db, lease, "lease_ended", ActorType.OWNER, auth.user.id)
-    record_event(
-        db, auth.org_id, "lease.ended", lease=lease, user_id=auth.user.id, end_date=data.end_date
-    )
-    db.commit()
-    return LeaseOut.model_validate(lease)
+    return LeaseWriteOut(lease=LeaseOut.model_validate(lease), warnings=deposit_warnings(lease))
 
 
 class ReminderOut(BaseModel):

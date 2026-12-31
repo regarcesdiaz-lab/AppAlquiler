@@ -92,7 +92,7 @@ def test_rent_charges_through_today_one_per_month() -> None:
         rent_amount=RENT,
         due_day=31,
         lease_start=dt.date(2026, 11, 3),
-        lease_end=None,
+        billed_from="2026-11",
         through=dt.date(2027, 3, 10),
     )
     assert [c.period for c in charges] == ["2026-11", "2026-12", "2027-01", "2027-02", "2027-03"]
@@ -105,24 +105,26 @@ def test_rent_charges_through_today_one_per_month() -> None:
     ]
 
 
-def test_rent_charges_stop_at_the_end_of_the_lease() -> None:
+def test_rent_charges_go_on_from_the_month_the_tenant_was_added() -> None:
+    """A contract from 2024 added today: nothing from before."""
     charges = rent_charges_through(
         rent_amount=RENT,
         due_day=1,
-        lease_start=dt.date(2026, 1, 1),
-        lease_end=dt.date(2026, 3, 15),
-        through=dt.date(2026, 11, 20),
+        lease_start=dt.date(2024, 3, 1),
+        billed_from="2026-10",
+        through=dt.date(2026, 12, 20),
     )
-    assert [c.period for c in charges] == ["2026-01", "2026-02", "2026-03"]
+    assert [c.period for c in charges] == ["2026-10", "2026-11", "2026-12"]
 
 
-def test_no_charges_before_the_lease_starts() -> None:
+@pytest.mark.parametrize("through", [dt.date(2026, 12, 15), dt.date(2027, 1, 9)])
+def test_no_charges_before_the_lease_starts(through: dt.date) -> None:
     charges = rent_charges_through(
         rent_amount=RENT,
         due_day=1,
-        lease_start=dt.date(2027, 1, 1),
-        lease_end=None,
-        through=dt.date(2026, 12, 15),
+        lease_start=dt.date(2027, 1, 10),
+        billed_from="2027-01",
+        through=through,  # not even in its own month
     )
     assert charges == []
 
@@ -180,6 +182,22 @@ def test_several_payments_record_who_paid_what_and_when() -> None:
         ("late", "rent-2026-11", D("15000")),
     ]
     assert result.status_of("rent-2026-10").settled_on == dt.date(2026, 11, 20)
+
+
+def test_a_payment_for_one_debit_goes_there_even_with_older_debt() -> None:
+    aimed = Credit("p", dt.date(2026, 11, 2), D("25000"), debit_key="rent-2026-11")
+    result = allocate([rent("2026-10"), rent("2026-11")], [aimed])
+    assert result.status_of("rent-2026-11").settled_on == dt.date(2026, 11, 2)
+    assert result.status_of("rent-2026-10").paid == D("0")
+
+
+def test_what_is_left_of_an_aimed_payment_follows_the_order() -> None:
+    aimed = Credit("p", dt.date(2026, 11, 2), D("30000"), debit_key="rent-2026-11")
+    result = allocate([rent("2026-10"), rent("2026-11")], [aimed])
+    assert result.status_of("rent-2026-10").paid == D("5000")
+    gone = Credit("p", dt.date(2026, 11, 2), D("25000"), debit_key="gone")
+    result = allocate([rent("2026-10"), rent("2026-11")], [gone])
+    assert result.status_of("rent-2026-10").is_settled
 
 
 def test_no_debits_means_every_payment_is_credit() -> None:

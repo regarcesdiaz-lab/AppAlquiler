@@ -34,7 +34,7 @@ from app.domain.rule_templates import PRESETS, RulePreset, RuleTemplate
 from app.domain.status import OpenDebit, StatusInput, TenantStatus, tenant_status
 from app.domain.visible_status import VisibleStatus, visible_status
 from app.models import Lease, LedgerEntry, Payment, PaymentPromise, RuleSet
-from app.models.enums import LedgerEntryType, PaymentStatus, PromiseStatus
+from app.models.enums import LedgerEntryType, PaymentSource, PaymentStatus, PromiseStatus
 
 # Without any rule set yet (onboarding not finished) the standard preset applies.
 FALLBACK_PRESET = PRESETS[RuleTemplate.STANDARD]
@@ -72,6 +72,7 @@ class Punctuality(StrEnum):
     UNPAID = "unpaid"  # past due and still owed
     PENDING = "pending"  # not due yet
     NO_CHARGE = "no_charge"
+    BEFORE_APP = "before_app"  # paid before the tenant was added: nobody knows if it was on time
 
 
 @dataclass(frozen=True)
@@ -80,10 +81,40 @@ class PeriodPunctuality:
     result: Punctuality
 
 
+@dataclass(frozen=True)
+class LedgerPayment:
+    payment: Payment
+    entry_key: str  # its credit in the allocation (a voided payment has none)
+    period: str  # the month it was recorded for
+
+
+@dataclass(frozen=True)
+class RentOfMonth:
+    """The rent of one month. expected = collected + adjusted + outstanding, always."""
+
+    expected: Decimal = ZERO
+    collected: Decimal = ZERO  # covered with payments
+    adjusted: Decimal = ZERO  # forgiven by the owner: it is not money that came in
+    outstanding: Decimal = ZERO
+
+    def __add__(self, other: "RentOfMonth") -> "RentOfMonth":
+        return RentOfMonth(
+            self.expected + other.expected,
+            self.collected + other.collected,
+            self.adjusted + other.adjusted,
+            self.outstanding + other.outstanding,
+        )
+
+
 @dataclass
 class LeaseState:
     lease: Lease
     rules: RuleSet | RulePreset
+    # What the allocation was made from: a cancelled charge or a voided payment is in neither.
+    debits: list[Debit]
+    credits: list[Credit]
+    # Every payment in the ledger, the voided ones too, oldest first.
+    payments: list[LedgerPayment]
     allocation: Allocation
     balance: LeaseBalance
     status: TenantStatus  # the engine's
@@ -103,11 +134,24 @@ class LeaseState:
             if s.debit.kind == DebitKind.RENT and s.debit.period == period
         ]
 
-    def expected_and_collected(self, period: str) -> tuple[Decimal, Decimal]:
+    def applied_to_rent(self, period: str) -> dict[str, Decimal]:
+        """How much of the month's rent each credit covered, by the credit's key."""
+        keys = {d.debit.key for d in self.rent_debits(period)}
+        applied: dict[str, Decimal] = {}
+        for item in self.allocation.applications:
+            if item.debit_key in keys:
+                applied[item.credit_key] = applied.get(item.credit_key, ZERO) + item.amount
+        return applied
+
+    def rent_of_month(self, period: str) -> RentOfMonth:
         debits = self.rent_debits(period)
-        return (
-            sum((d.debit.amount for d in debits), ZERO),
-            sum((d.paid for d in debits), ZERO),
+        applied = self.applied_to_rent(period)
+        collected = sum((applied.get(p.entry_key, ZERO) for p in self.payments), ZERO)
+        return RentOfMonth(
+            expected=sum((d.debit.amount for d in debits), ZERO),
+            collected=collected,
+            adjusted=sum(applied.values(), ZERO) - collected,
+            outstanding=sum((d.outstanding for d in debits), ZERO),
         )
 
     def next_due_on(self) -> dt.date | None:
@@ -129,6 +173,14 @@ class LeaseState:
 
     def _classify(self, status) -> Punctuality:
         due = status.debit.due_on
+        before_app = {
+            p.entry_key for p in self.payments if p.payment.source == PaymentSource.BEFORE_APP
+        }
+        paid_by = {
+            a.credit_key for a in self.allocation.applications if a.debit_key == status.debit.key
+        }
+        if status.is_settled and paid_by & before_app:
+            return Punctuality.BEFORE_APP
         if status.is_settled and status.settled_on is not None:
             if status.settled_on <= due:
                 return Punctuality.ON_TIME
@@ -140,11 +192,12 @@ class LeaseState:
 
 _PUNCTUALITY_RANK = {
     Punctuality.NO_CHARGE: 0,
-    Punctuality.ON_TIME: 1,
-    Punctuality.PENDING: 2,
-    Punctuality.IN_GRACE: 3,
-    Punctuality.LATE: 4,
-    Punctuality.UNPAID: 5,
+    Punctuality.BEFORE_APP: 1,
+    Punctuality.ON_TIME: 2,
+    Punctuality.PENDING: 3,
+    Punctuality.IN_GRACE: 4,
+    Punctuality.LATE: 5,
+    Punctuality.UNPAID: 6,
 }
 
 
@@ -162,9 +215,16 @@ def on_time_percent(months: Sequence[PeriodPunctuality]) -> int | None:
 
 
 def _debits_and_credits(
-    lease: Lease, rows: Sequence[tuple[LedgerEntry, dt.date | None]], zone_name: str
+    lease: Lease, rows: Sequence[tuple[LedgerEntry, Payment | None]], zone_name: str
 ) -> tuple[list[Debit], list[Credit]]:
     zone = business_zone(zone_name)
+    # The same for a charge cancelled because the tenant had already left: the month is no longer
+    # expected, and a payment that covered it is free for another debt.
+    cancelled = {
+        entry.applies_to_entry_id
+        for entry, _ in rows
+        if entry.type == LedgerEntryType.ADJUSTMENT and entry.applies_to_entry_id is not None
+    }
     # A voided payment and its contrary movement cancel each other. Left in, FIFO would still
     # give the rent as paid on that date and show the void as a separate debt.
     voided = {
@@ -174,10 +234,17 @@ def _debits_and_credits(
     }
     debits: list[Debit] = []
     credits: list[Credit] = []
-    for entry, paid_on in rows:
+    for entry, payment in rows:
         if entry.payment_id is not None and entry.payment_id in voided:
             continue
-        due = rent_charge(entry.period, lease.rent_amount, lease.due_day, lease.start_date).due_on
+        if entry.id in cancelled:
+            continue
+        if entry.type == LedgerEntryType.ADJUSTMENT and entry.applies_to_entry_id is not None:
+            continue
+        due = (
+            entry.due_on
+            or rent_charge(entry.period, lease.rent_amount, lease.due_day, lease.start_date).due_on
+        )
         key = str(entry.id)
         if entry.type == LedgerEntryType.CHARGE:
             debits.append(Debit(key, DebitKind.RENT, entry.period, due, entry.amount))
@@ -186,8 +253,10 @@ def _debits_and_credits(
         elif entry.type == LedgerEntryType.ADJUSTMENT and entry.amount > 0:
             debits.append(Debit(key, DebitKind.ADJUSTMENT, entry.period, due, entry.amount))
         else:  # payment, or an adjustment in the tenant's favour
+            paid_on = payment.paid_on if payment else None
             on = paid_on or entry.created_at.astimezone(zone).date()
-            credits.append(Credit(key, on, -entry.amount))
+            target = str(entry.applies_to_entry_id) if entry.applies_to_entry_id else None
+            credits.append(Credit(key, on, -entry.amount, target))
     return debits, credits
 
 
@@ -205,14 +274,14 @@ def load_lease_states(
     ids = [lease.id for lease in leases]
 
     ledger_rows = db.execute(
-        select(LedgerEntry, Payment.paid_on)
+        select(LedgerEntry, Payment)
         .outerjoin(Payment, Payment.id == LedgerEntry.payment_id)
         .where(LedgerEntry.organization_id == org_id, LedgerEntry.lease_id.in_(ids))
         .order_by(LedgerEntry.created_at, LedgerEntry.id)
     ).all()
-    by_lease: dict[uuid.UUID, list[tuple[LedgerEntry, dt.date | None]]] = defaultdict(list)
-    for entry, paid_on in ledger_rows:
-        by_lease[entry.lease_id].append((entry, paid_on))
+    by_lease: dict[uuid.UUID, list[tuple[LedgerEntry, Payment | None]]] = defaultdict(list)
+    for entry, payment in ledger_rows:
+        by_lease[entry.lease_id].append((entry, payment))
 
     # Without inbound messages nothing is waiting for a confirmation: an old reported payment
     # must not hold the tenant's state or their reminders with nobody able to resolve it.
@@ -257,6 +326,13 @@ def load_lease_states(
         states[lease.id] = LeaseState(
             lease=lease,
             rules=lease_rules,
+            debits=debits,
+            credits=credits,
+            payments=[
+                LedgerPayment(payment, str(entry.id), entry.period)
+                for entry, payment in by_lease.get(lease.id, [])
+                if payment is not None and entry.type == LedgerEntryType.PAYMENT
+            ],
             allocation=allocation,
             balance=lease_balance(debits, credits),
             status=tenant_status(status_input, today),
